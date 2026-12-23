@@ -1,0 +1,489 @@
+//! The hook end to end: a fake `gh`, a fake FidesLayer server, no network.
+//! Maps the Python VerdictTests, DirectoryTests and WarningTests cases.
+
+mod support;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use merge_hook::hook::{self, Guard};
+use merge_hook::store;
+use serde_json::{Value, json};
+use support::*;
+
+const BAD_BASE: &str = "http://127.0.0.1:1";
+
+/// Fake registry. `validations` maps a System id, or `sid?query`, to an answer.
+fn registry(systems: Value, validations: &[(&str, u16, Value)]) -> Fake {
+    let validations: HashMap<String, (u16, Value)> = validations
+        .iter()
+        .map(|(k, s, b)| (k.to_string(), (*s, b.clone())))
+        .collect();
+    let handler: Handler = Arc::new(move |req: &Req| {
+        let segments: Vec<&str> = req.path.split('/').collect();
+        match req.path.as_str() {
+            "/api/v1/github-repositories/42/systems" => (200, systems.clone()),
+            "/token" => (
+                200,
+                json!({ "access_token": "new-token", "expires_in": 3600 }),
+            ),
+            _ if segments.get(3) == Some(&"systems") => {
+                let sid = segments[4];
+                validations
+                    .get(&format!("{sid}?{}", req.query))
+                    .or_else(|| validations.get(sid))
+                    .cloned()
+                    .unwrap_or((404, json!({ "error": "no_run" })))
+            }
+            _ => (404, json!({ "error": "not_found" })),
+        }
+    });
+    serve(handler)
+}
+
+fn approved_system() -> Value {
+    json!({ "systems": [{ "system_id": "s1", "name": "Checkout" }] })
+}
+
+/// Run the hook on one Bash command and return what it printed.
+fn answer(home: &Home, gh: &FakeGh, command: &str, cwd: &str) -> String {
+    let guard = Guard {
+        config: &home.config,
+        gh,
+    };
+    let mut out = Vec::new();
+    let _ = hook::run(bash_event(command, cwd).as_bytes(), &mut out, &guard);
+    String::from_utf8(out).unwrap()
+}
+
+fn denied(out: &str) -> bool {
+    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
+    value["hookSpecificOutput"]["permissionDecision"] == "deny"
+}
+
+fn warning(out: &str) -> String {
+    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
+    value["systemMessage"]
+        .as_str()
+        .expect("systemMessage")
+        .to_owned()
+}
+
+const MERGE: &str = "gh pr merge 5 -R acme/api";
+
+fn gh_for_5() -> FakeGh {
+    FakeGh::new(&[("5", "abc123def456789")], 42)
+}
+
+// --- VerdictTests ---
+
+#[test]
+fn no_systems_allows() {
+    let fake = registry(json!({ "systems": [] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    assert_eq!(answer(&home, &gh_for_5(), MERGE, "/work"), "");
+}
+
+#[test]
+fn approved_system_allows_and_tracks_repository() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    assert_eq!(answer(&home, &gh_for_5(), MERGE, "/work"), "");
+    assert_eq!(
+        store::tracked(&home.config).get("acme/api"),
+        Some(&json!(42))
+    );
+    let reqs = fake.requests.lock().unwrap();
+    assert!(
+        reqs.iter()
+            .all(|r| r.auth.as_deref() == Some("Bearer test-token"))
+    );
+}
+
+#[test]
+fn pending_validation_blocks() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "pending" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out));
+    assert!(out.contains("pending"), "{out}");
+}
+
+#[test]
+fn missing_run_blocks() {
+    let fake = registry(approved_system(), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out));
+    assert!(out.contains("no_run"), "{out}");
+}
+
+#[test]
+fn one_unapproved_system_of_two_blocks() {
+    let systems = json!({ "systems": [{ "system_id": "s1", "name": "A" }, { "system_id": "s2", "name": "B" }] });
+    let fake = registry(
+        systems,
+        &[
+            ("s1", 200, json!({ "status": "approved" })),
+            ("s2", 500, json!({})),
+        ],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    assert!(denied(&answer(&home, &gh_for_5(), MERGE, "/work")));
+}
+
+#[test]
+fn unreachable_tracked_repository_blocks() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    assert!(denied(&answer(&home, &gh_for_5(), MERGE, "/work")));
+}
+
+#[test]
+fn unreachable_untracked_repository_allows_with_warning() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(warning(&out).contains("could not check"), "{out}");
+    assert!(!denied(&out));
+}
+
+#[test]
+fn signed_out_tracked_repository_blocks() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    assert!(denied(&answer(&home, &gh_for_5(), MERGE, "/work")));
+}
+
+#[test]
+fn signed_out_untracked_repository_warns_and_allows() {
+    let home = home(BAD_BASE);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(!denied(&out));
+    assert!(warning(&out).contains("merge-hook login"), "{out}");
+}
+
+#[test]
+fn unresolved_target_untracked_allows() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    let gh = FakeGh::new(&[], 42);
+    let out = answer(&home, &gh, MERGE, "/work");
+    assert!(!denied(&out));
+    assert!(warning(&out).contains("could not check"), "{out}");
+}
+
+#[test]
+fn unresolved_target_tracked_blocks() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let gh = FakeGh::new(&[], 42);
+    assert!(denied(&answer(&home, &gh, MERGE, "/work")));
+}
+
+#[test]
+fn other_commands_make_no_gh_or_network_call() {
+    let fake = registry(approved_system(), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = gh_for_5();
+    assert_eq!(answer(&home, &gh, "git status", "/work"), "");
+    assert_eq!(gh.call_count(), 0);
+    assert!(fake.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn expired_token_without_refresh_token_asks_for_login() {
+    let home = home(BAD_BASE);
+    store::save_json(
+        &home.config.auth_path(),
+        &json!({ "access_token": "test-token", "refresh_token": "", "expires_at": 1.0 }),
+        0o600,
+    )
+    .unwrap();
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(!denied(&out));
+    assert!(warning(&out).contains("merge-hook login"), "{out}");
+}
+
+#[test]
+fn registry_401_asks_for_login() {
+    let handler: Handler = Arc::new(|req: &Req| match req.path.as_str() {
+        "/api/v1/github-repositories/42/systems" => (401, json!({ "error": "unauthorized" })),
+        _ => (404, json!({ "error": "not_found" })),
+    });
+    let fake = serve(handler);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(!denied(&out));
+    assert!(warning(&out).contains("merge-hook login"), "{out}");
+}
+
+#[test]
+fn expired_token_is_refreshed_and_saved() {
+    let fake = registry(json!({ "systems": [] }), &[]);
+    let home = home(&fake.url);
+    store::save_json(
+        &home.config.auth_path(),
+        &json!({
+            "client_id": "c", "token_endpoint": format!("{}/token", fake.url),
+            "access_token": "old", "refresh_token": "r", "expires_at": 1.0
+        }),
+        0o600,
+    )
+    .unwrap();
+    assert_eq!(answer(&home, &gh_for_5(), MERGE, "/work"), "");
+    let saved = store::load_json(&home.config.auth_path()).unwrap();
+    assert_eq!(saved["access_token"], "new-token");
+    let reqs = fake.requests.lock().unwrap();
+    assert!(
+        reqs.iter()
+            .any(|r| r.path == "/token" && r.body.contains("grant_type=refresh_token"))
+    );
+}
+
+#[test]
+fn both_merges_in_one_command_are_checked() {
+    let fake = registry(
+        approved_system(),
+        &[
+            (
+                "s1?sha=bbbbbbbbbbbbbbbb&repository_id=42",
+                200,
+                json!({ "status": "pending" }),
+            ),
+            ("s1", 200, json!({ "status": "approved" })),
+        ],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = FakeGh::new(&[("5", "aaaaaaaaaaaa"), ("6", "bbbbbbbbbbbbbbbb")], 42);
+    let out = answer(
+        &home,
+        &gh,
+        "gh pr merge 5 -R acme/api && gh pr merge 6 -R acme/api",
+        "/work",
+    );
+    assert!(denied(&out), "{out}");
+    assert_eq!(gh.view_calls().len(), 2);
+}
+
+// --- DirectoryTests ---
+
+#[test]
+fn merge_runs_gh_in_the_cd_directory() {
+    let fake = registry(json!({ "systems": [] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = gh_for_5();
+    answer(&home, &gh, "cd repo && gh pr merge 5", "/work");
+    assert_eq!(
+        gh.view_calls()[0].1.as_deref(),
+        Some(std::path::Path::new("/work/repo"))
+    );
+}
+
+#[test]
+fn semicolon_cd_directory_is_used() {
+    let fake = registry(json!({ "systems": [] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = gh_for_5();
+    answer(&home, &gh, "cd /srv/api; gh pr merge 5", "/work");
+    assert_eq!(
+        gh.view_calls()[0].1.as_deref(),
+        Some(std::path::Path::new("/srv/api"))
+    );
+}
+
+#[test]
+fn merge_without_cd_runs_gh_in_the_event_cwd() {
+    let fake = registry(json!({ "systems": [] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = gh_for_5();
+    answer(&home, &gh, "gh pr merge 5", "/work");
+    assert_eq!(
+        gh.view_calls()[0].1.as_deref(),
+        Some(std::path::Path::new("/work"))
+    );
+}
+
+#[test]
+fn branch_argument_is_passed_to_pr_view() {
+    let fake = registry(json!({ "systems": [] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = FakeGh::new(&[("feature-x", "cccccccccccc")], 42);
+    answer(&home, &gh, "gh pr merge feature-x -R acme/api", "/work");
+    assert!(gh.view_calls()[0].0.contains(&"feature-x".to_owned()));
+}
+
+#[test]
+fn unknown_directory_is_unverified_and_gh_is_not_run() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    let gh = gh_for_5();
+    let out = answer(&home, &gh, "cd $HOME/api && gh pr merge 5", "/work");
+    assert_eq!(gh.view_calls().len(), 0);
+    assert!(warning(&out).contains("could not check"), "{out}");
+}
+
+#[test]
+fn chained_cd_is_unverified_and_gh_is_not_run() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    let gh = gh_for_5();
+    answer(&home, &gh, "cd a && cd b && gh pr merge 5", "/work");
+    assert_eq!(gh.view_calls().len(), 0);
+}
+
+// --- WarningTests (output format) ---
+
+#[test]
+fn warning_is_printed_as_system_message_and_allows() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert!(value.get("hookSpecificOutput").is_none());
+    assert!(
+        value["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("could not check")
+    );
+}
+
+#[test]
+fn block_is_written_as_pre_tool_use_deny() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "pending" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert!(
+        value["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains("blocked")
+    );
+}
+
+#[test]
+fn unknown_directory_with_known_repo_blocks_when_tracked() {
+    // No PR number and an unknown directory: the repository is still known from -R.
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let gh = gh_for_5();
+    let out = answer(
+        &home,
+        &gh,
+        "cd $HOME/api && gh pr merge -R acme/api",
+        "/work",
+    );
+    assert!(denied(&out), "{out}");
+    assert_eq!(gh.call_count(), 0);
+}
+
+#[test]
+fn system_without_id_is_an_error_not_a_null_url() {
+    let fake = registry(json!({ "systems": [{ "name": "A" }] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    // The repository has a System, so it is tracked: the error blocks.
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    let reqs = fake.requests.lock().unwrap();
+    assert!(
+        reqs.iter().all(|r| !r.path.contains("null")),
+        "{:?}",
+        reqs.iter().map(|r| &r.path).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn system_without_name_shows_a_label_not_its_id() {
+    let fake = registry(
+        json!({ "systems": [{ "system_id": "s1" }] }),
+        &[("s1", 200, json!({ "status": "pending" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("- unnamed System: pending"), "{out}");
+    assert!(!out.contains("- s1:"), "{out}");
+}
+
+#[test]
+fn approved_head_is_pinned_when_match_head_commit_differs() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(
+        &home,
+        &gh_for_5(),
+        "gh pr merge 5 -R acme/api --match-head-commit 0000000000000000",
+        "/work",
+    );
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("--match-head-commit"), "{out}");
+}
+
+#[test]
+fn approved_head_is_allowed_when_match_head_commit_is_the_same() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(
+        &home,
+        &gh_for_5(),
+        "gh pr merge 5 -R acme/api --match-head-commit=abc123def456789",
+        "/work",
+    );
+    assert_eq!(out, "");
+}
+
+#[test]
+fn tracked_file_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    answer(&home, &gh_for_5(), MERGE, "/work");
+    let mode = std::fs::metadata(home.config.tracked_path())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+}
