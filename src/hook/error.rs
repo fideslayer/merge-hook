@@ -18,10 +18,26 @@ pub enum CheckError {
     GhNotSignedIn,
     /// What `gh` wrote to stderr, or its exit code.
     GhFailed(String),
-    /// An answer of `gh` or the registry without a value the check needs.
-    Missing(&'static str),
-    /// Which pull request or directory a merge targets cannot be told.
-    UnknownTarget(&'static str),
+    NoHeadCommit,
+    NoPrUrl,
+    UnexpectedPrUrl,
+    NoRepositoryName,
+    NoRepositoryId,
+    NoSystemId,
+    /// The pull request a GraphQL merge targets cannot be told.
+    UnknownGraphqlTarget,
+    /// The pull request an MCP merge targets cannot be told.
+    UnknownMcpTarget,
+    /// The directory a merge runs in cannot be told.
+    UnknownDirectory,
+    /// `gh api` failed for this path.
+    Read(String, anyhow::Error),
+    /// The answer of this command is not JSON.
+    BadJson(String, serde_json::Error),
+    RegistryUnreachable(ureq::Error),
+    RegistryAnswer(ureq::Error),
+    /// A file to save has no folder or no name.
+    BadSavePath(&'static str),
     Token(String),
     SignInRefused(String),
     RegistryStatus(u16),
@@ -54,8 +70,27 @@ impl fmt::Display for CheckError {
             Self::GhTimedOut(command) => write!(f, "gh {command} timed out"),
             Self::GhNotSignedIn => write!(f, "gh is not signed in. Run `gh auth login`."),
             Self::GhFailed(why) => write!(f, "{why}"),
-            Self::Missing(what) => write!(f, "{what}"),
-            Self::UnknownTarget(what) => write!(f, "cannot tell {what}"),
+            Self::NoHeadCommit => write!(f, "the pull request has no head commit"),
+            Self::NoPrUrl => write!(f, "the pull request has no URL"),
+            Self::UnexpectedPrUrl => write!(f, "unexpected pull request URL"),
+            Self::NoRepositoryName => write!(f, "the repository has no full name"),
+            Self::NoRepositoryId => write!(f, "repository has no numeric id"),
+            Self::NoSystemId => write!(f, "a System in the registry has no id"),
+            Self::UnknownGraphqlTarget => {
+                write!(
+                    f,
+                    "cannot tell which pull request the GraphQL merge targets"
+                )
+            }
+            Self::UnknownMcpTarget => {
+                write!(f, "cannot tell which pull request the MCP merge targets")
+            }
+            Self::UnknownDirectory => write!(f, "cannot tell which directory the merge runs in"),
+            Self::Read(path, _) => write!(f, "cannot read {path}"),
+            Self::BadJson(command, _) => write!(f, "{command} gave bad JSON"),
+            Self::RegistryUnreachable(_) => write!(f, "cannot reach FidesLayer"),
+            Self::RegistryAnswer(_) => write!(f, "cannot read FidesLayer's answer"),
+            Self::BadSavePath(what) => write!(f, "{what}"),
             Self::Token(why) => write!(f, "{why}"),
             Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
             Self::RegistryStatus(status) => write!(f, "systems lookup returned HTTP {status}"),
@@ -81,4 +116,13 @@ impl fmt::Display for CheckError {
     }
 }
 
-impl std::error::Error for CheckError {}
+impl std::error::Error for CheckError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read(_, cause) => Some(cause.as_ref()),
+            Self::BadJson(_, cause) => Some(cause),
+            Self::RegistryUnreachable(cause) | Self::RegistryAnswer(cause) => Some(cause),
+            _ => None,
+        }
+    }
+}

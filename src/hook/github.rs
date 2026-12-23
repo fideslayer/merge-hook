@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use gh_pr_merge_hook::Merge;
 use regex::Regex;
 use serde_json::Value;
@@ -121,7 +121,8 @@ pub fn resolve(gh: &dyn Gh, merge: &Merge, dir: Option<&Path>) -> Result<PrInfo>
     }
     view.extend(["--json".to_owned(), "headRefOid,url".to_owned()]);
     let info: Value = match gh.run(&view, dir) {
-        Ok(out) => serde_json::from_str(&out).context("gh pr view gave bad JSON")?,
+        Ok(out) => serde_json::from_str(&out)
+            .map_err(|e| CheckError::BadJson("gh pr view".to_owned(), e))?,
         // Cloud agent sessions refuse GraphQL, so ask the REST API instead.
         Err(err)
             if matches!(
@@ -135,20 +136,16 @@ pub fn resolve(gh: &dyn Gh, merge: &Merge, dir: Option<&Path>) -> Result<PrInfo>
     };
     let sha = info["headRefOid"]
         .as_str()
-        .ok_or(CheckError::Missing("gh pr view gave no head commit"))?
+        .ok_or(CheckError::NoHeadCommit)?
         .to_owned();
-    let url = info["url"]
-        .as_str()
-        .ok_or(CheckError::Missing("gh pr view gave no URL"))?;
-    let caps = PR_URL
-        .captures(url)
-        .ok_or(CheckError::Missing("unexpected pull request URL"))?;
+    let url = info["url"].as_str().ok_or(CheckError::NoPrUrl)?;
+    let caps = PR_URL.captures(url).ok_or(CheckError::UnexpectedPrUrl)?;
     let repo = caps[1].to_owned();
     let number = caps[2].to_owned();
     let repository = rest::get(gh, &format!("repos/{repo}"), dir)?;
     let repo_id = repository["id"]
         .as_u64()
-        .ok_or(CheckError::Missing("repository has no numeric id"))?;
+        .ok_or(CheckError::NoRepositoryId)?;
     Ok(PrInfo {
         repo,
         number,

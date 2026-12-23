@@ -43,12 +43,10 @@ fn verify(
     // Record the repository from -R first, so a later failure still knows it.
     seen.repo = merge.repo.clone();
     if merge.via == Via::GraphQl && merge.pr.is_none() {
-        return Err(
-            CheckError::UnknownTarget("which pull request the GraphQL merge targets").into(),
-        );
+        return Err(CheckError::UnknownGraphqlTarget.into());
     }
     if merge.via == Via::Mcp && (merge.pr.is_none() || merge.repo.is_none()) {
-        return Err(CheckError::UnknownTarget("which pull request the MCP merge targets").into());
+        return Err(CheckError::UnknownMcpTarget.into());
     }
     // An MCP call names its repository and pull request. The working directory does not apply.
     let dir = match merge.via {
@@ -56,7 +54,7 @@ fn verify(
         _ => target::merge_dir(cwd, command, merge.cd.as_deref()),
     };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
-        return Err(CheckError::UnknownTarget("which directory the merge runs in").into());
+        return Err(CheckError::UnknownDirectory.into());
     }
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());

@@ -36,7 +36,7 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
         let sid = match &system["system_id"] {
             Value::String(s) if !s.is_empty() => s.clone(),
             Value::Number(n) => n.to_string(),
-            _ => return Err(CheckError::Missing("a System in the registry has no id").into()),
+            _ => return Err(CheckError::NoSystemId.into()),
         };
         let mut url = endpoint(&config.registry_url, &["systems", &sid, "pr-validations"])?;
         url.query_pairs_mut()

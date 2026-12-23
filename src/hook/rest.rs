@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use super::error::CheckError;
@@ -39,10 +39,8 @@ pub fn view(
     };
     let sha = pull["head"]["sha"]
         .as_str()
-        .ok_or(CheckError::Missing("the pull request has no head commit"))?;
-    let url = pull["html_url"]
-        .as_str()
-        .ok_or(CheckError::Missing("the pull request has no URL"))?;
+        .ok_or(CheckError::NoHeadCommit)?;
+    let url = pull["html_url"].as_str().ok_or(CheckError::NoPrUrl)?;
     Ok(serde_json::json!({ "headRefOid": sha, "url": url }))
 }
 
@@ -97,7 +95,7 @@ fn by_head(
 ) -> Result<Value> {
     let full_name = get(gh, &format!("repos/{repo}"), dir)?["full_name"]
         .as_str()
-        .ok_or(CheckError::Missing("the repository has no full name"))?
+        .ok_or(CheckError::NoRepositoryName)?
         .to_owned();
     let base_owner = full_name.split('/').next().unwrap_or_default();
     let head = if branch.contains(':') {
@@ -126,8 +124,8 @@ fn json(gh: &dyn Gh, args: &[&str], path: &str, dir: Option<&Path>) -> Result<Va
     let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
     let out = gh
         .run(&args, dir)
-        .with_context(|| format!("cannot read {path}"))?;
-    serde_json::from_str(&out).with_context(|| format!("gh api {path} gave bad JSON"))
+        .map_err(|e| CheckError::Read(path.to_owned(), e))?;
+    serde_json::from_str(&out).map_err(|e| CheckError::BadJson(format!("gh api {path}"), e).into())
 }
 
 /// A `git config` value. Exit code 1 means the key is not set.
