@@ -504,3 +504,46 @@ fn mcp_merge_without_pull_number_untracked_allows_with_warning() {
     assert!(warning(&out).contains("could not check"), "{out}");
     assert_eq!(gh.call_count(), 0);
 }
+
+#[test]
+fn a_tracked_repository_named_by_host_or_url_still_blocks() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    for repo in [
+        "github.com/acme/api",
+        "https://github.com/acme/api",
+        "Acme/API",
+    ] {
+        let command = format!("gh pr merge 5 -R {repo}");
+        let out = answer(&home, &gh_for_5(), &command, "/work");
+        assert!(denied(&out), "{repo}: {out}");
+    }
+}
+
+#[test]
+fn a_tracked_repository_named_only_by_the_url_blocks() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let command = "gh pr merge https://github.com/acme/api/pull/5";
+    let no_answer = gh_for_5();
+    assert!(denied(&answer(&home, &no_answer, command, "/work")));
+}
+
+#[test]
+fn the_placeholder_repository_is_looked_up_from_the_directory() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let command = "gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
+    let out = answer(&home, &gh_for_5(), command, "/work");
+    assert!(denied(&out), "{out}");
+}
+
+#[test]
+fn the_placeholder_with_gh_repo_looks_nothing_up() {
+    let home = home(BAD_BASE);
+    let gh = gh_for_5();
+    let command = "GH_REPO=other/repo gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
+    let out = answer(&home, &gh, command, "/work");
+    assert!(warning(&out).contains("GH_REPO"), "{out}");
+    assert_eq!(gh.call_count(), 0);
+}

@@ -3,8 +3,10 @@
 use gh_pr_merge_hook::{Merge, Via};
 
 use super::Guard;
+use super::error::CheckError;
 use super::github::{self, PrInfo};
 use super::registry;
+use super::rest;
 use super::target;
 use crate::config::Config;
 use crate::store;
@@ -28,7 +30,7 @@ pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> 
     match verify(guard, merge, cwd, command, &mut seen) {
         Ok(None) => Outcome::Allow,
         Ok(Some(message)) => Outcome::Block(message),
-        Err(err) => unverified(guard.config, &seen, &err.to_string()),
+        Err(err) => unverified(guard.config, &seen, &format!("{err:#}")),
     }
 }
 
@@ -39,13 +41,36 @@ fn verify(
     command: &str,
     seen: &mut Seen,
 ) -> anyhow::Result<Option<String>> {
-    // Record the repository from -R first, so a later failure still knows it.
-    seen.repo = merge.repo.clone();
+    // `gh api repos/{owner}/{repo}/...` means the repository of the directory:
+    // `-R {owner}/{repo}` would be taken literally.
+    let mut merge = merge.clone();
+    if merge.repo.as_deref() == Some("{owner}/{repo}") {
+        // GH_REPO fills the placeholder with a repository the hook cannot read,
+        // and a lookup would fill it from the directory instead.
+        if command.contains("GH_REPO") {
+            return Err(CheckError::UnknownRepository.into());
+        }
+        merge.repo = None;
+    }
+    let merge = &merge;
+    // Record the repository the call names first, so a later failure still
+    // knows it, in the form tracked.json uses.
+    let in_url = merge
+        .pr
+        .as_deref()
+        .and_then(|pr| github::PR_URL.captures(pr))
+        .map(|caps| caps[1].to_owned());
+    seen.repo = in_url.or_else(|| {
+        merge
+            .repo
+            .as_deref()
+            .map(|repo| rest::slug(repo).unwrap_or_else(|_| repo.to_owned()))
+    });
     if merge.via == Via::GraphQl && merge.pr.is_none() {
-        anyhow::bail!("cannot tell which pull request the GraphQL merge targets");
+        return Err(CheckError::UnknownGraphqlTarget.into());
     }
     if merge.via == Via::Mcp && (merge.pr.is_none() || merge.repo.is_none()) {
-        anyhow::bail!("cannot tell which pull request the MCP merge targets");
+        return Err(CheckError::UnknownMcpTarget.into());
     }
     // An MCP call names its repository and pull request. The working directory does not apply.
     let dir = match merge.via {
@@ -53,7 +78,7 @@ fn verify(
         _ => target::merge_dir(cwd, command, merge.cd.as_deref()),
     };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
-        anyhow::bail!("cannot tell which directory the merge runs in");
+        return Err(CheckError::UnknownDirectory.into());
     }
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());
@@ -92,7 +117,8 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     let by_name = seen
         .repo
         .as_ref()
-        .is_some_and(|repo| tracked.contains_key(repo));
+        // GitHub names ignore letter case.
+        .is_some_and(|repo| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo)));
     let by_id = seen
         .repo_id
         .is_some_and(|id| tracked.values().any(|v| v.as_u64() == Some(id)));

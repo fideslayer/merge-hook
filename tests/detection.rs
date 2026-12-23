@@ -139,3 +139,17 @@ fn other_mcp_tools_are_ignored() {
     assert!(mcp_merges("mcp__github__create_pull_request", input.clone()).is_empty());
     assert!(mcp_merges("mcp__github__get_pull_request", input).is_empty());
 }
+
+#[test]
+fn auto_merge_routes_are_detected() {
+    let merge = only("gh api -X PUT repos/acme/api/pulls/9/ccr/auto_merge");
+    assert_eq!(merge.pr.as_deref(), Some("9"));
+    let call = br#"{"hook_event_name":"PreToolUse","tool_name":"mcp__github__enable_pr_auto_merge","tool_input":{"owner":"acme","repo":"api","pull_number":9}}"#;
+    let mut seen = 0;
+    let event = polyhook::read_from(&mut &call[..]).unwrap();
+    handle(&event, |_, _| {
+        seen += 1;
+        HookResponse::approve()
+    });
+    assert_eq!(seen, 1);
+}

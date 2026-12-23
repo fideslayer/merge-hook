@@ -5,10 +5,11 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Map, Value};
 
 use crate::config::Config;
+use crate::hook::error::CheckError;
 
 /// Read a JSON file. A missing or invalid file reads as `None`.
 pub fn load_json(path: &Path) -> Option<Value> {
@@ -17,9 +18,13 @@ pub fn load_json(path: &Path) -> Option<Value> {
 
 /// Write `value` to `path` atomically with `mode`. Creates the folder as `0700`.
 pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
-    let dir = path.parent().context("path has no folder")?;
+    let dir = path
+        .parent()
+        .ok_or(CheckError::BadSavePath("path has no folder"))?;
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let name = path.file_name().context("path has no file name")?;
+    let name = path
+        .file_name()
+        .ok_or(CheckError::BadSavePath("path has no file name"))?;
     // Unique per process and call, so two writers never share a temp file.
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?

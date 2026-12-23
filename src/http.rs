@@ -2,8 +2,11 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Map, Value};
+use ureq::tls::{RootCerts, TlsConfig};
+
+use crate::hook::error::CheckError;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -18,18 +21,25 @@ pub fn get(url: &str, bearer: Option<&str>) -> Result<Reply> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .http_status_as_error(false)
+        // The system's certificates: a cloud session's proxy signs with its
+        // own authority. SSL_CERT_FILE or SSL_CERT_DIR replaces them.
+        .tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build();
     let agent = ureq::Agent::new_with_config(config);
     let mut request = agent.get(url);
     if let Some(token) = bearer {
         request = request.header("Authorization", &format!("Bearer {token}"));
     }
-    let mut response = request.call().context("cannot reach FidesLayer")?;
+    let mut response = request.call().map_err(CheckError::RegistryUnreachable)?;
     let status = response.status().as_u16();
     let text = response
         .body_mut()
         .read_to_string()
-        .context("cannot read FidesLayer's answer")?;
+        .map_err(CheckError::RegistryAnswer)?;
     let body = match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(map)) => map,
         _ => Map::new(),
