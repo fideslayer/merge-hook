@@ -1,0 +1,27 @@
+[package]
+name = "merge-hook"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Blocks an AI coding agent's GitHub pull request merge until FidesLayer approves the commit"
+license-file = "LICENSE"
+repository = "https://github.com/fideslayer/merge-hook"
+readme = "README.md"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", tag = "v0.1.0" }
+getrandom = "0.3"
+polyhook = "0.2.1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+webbrowser = "1"
+
+[dev-dependencies]
+tempfile = "3"

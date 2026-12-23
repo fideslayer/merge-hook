@@ -1,0 +1,107 @@
+//! Resolves a merge's pull request with the `gh` CLI, in the merge's directory.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use gh_pr_merge_hook::Merge;
+use regex::Regex;
+use serde_json::Value;
+
+const GH_TIMEOUT: Duration = Duration::from_secs(15);
+static PR_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)").expect("valid regex")
+});
+
+/// Runs `gh`. A trait so tests can fake it.
+pub trait Gh {
+    fn run(&self, args: &[String], dir: Option<&Path>) -> Result<String>;
+}
+
+pub struct Cli;
+
+impl Gh for Cli {
+    fn run(&self, args: &[String], dir: Option<&Path>) -> Result<String> {
+        let mut cmd = Command::new("gh");
+        cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(dir) = dir {
+            cmd.current_dir(dir);
+        }
+        let mut child = cmd.spawn().context("cannot run gh")?;
+        let deadline = Instant::now() + GH_TIMEOUT;
+        loop {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("gh {} timed out", args.first().map_or("", String::as_str));
+            }
+            sleep(Duration::from_millis(20));
+        }
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            bail!(
+                "{}",
+                if stderr.is_empty() {
+                    "gh failed".to_owned()
+                } else {
+                    stderr
+                }
+            );
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
+/// The pull request a merge targets, with the commit and repository id.
+#[derive(Debug, Clone)]
+pub struct PrInfo {
+    pub repo: String,
+    pub number: String,
+    pub sha: String,
+    pub repo_id: u64,
+}
+
+/// Ask `gh` for the pull request. The number, URL or branch comes from the
+/// library. A URL's repository wins over `-R`.
+pub fn resolve(gh: &dyn Gh, merge: &Merge, dir: Option<&Path>) -> Result<PrInfo> {
+    let mut view = vec!["pr".to_owned(), "view".to_owned()];
+    let is_url = merge.pr.as_deref().is_some_and(|pr| pr.contains("://"));
+    if let Some(pr) = &merge.pr {
+        view.push(pr.clone());
+    }
+    if let (Some(repo), false) = (&merge.repo, is_url) {
+        view.extend(["-R".to_owned(), repo.clone()]);
+    }
+    view.extend(["--json".to_owned(), "headRefOid,url".to_owned()]);
+    let info: Value =
+        serde_json::from_str(&gh.run(&view, dir)?).context("gh pr view gave bad JSON")?;
+    let sha = info["headRefOid"]
+        .as_str()
+        .context("gh pr view gave no head commit")?
+        .to_owned();
+    let url = info["url"].as_str().context("gh pr view gave no URL")?;
+    let caps = PR_URL
+        .captures(url)
+        .context("unexpected pull request URL")?;
+    let repo = caps[1].to_owned();
+    let number = caps[2].to_owned();
+    let repository: Value =
+        serde_json::from_str(&gh.run(&["api".to_owned(), format!("repos/{repo}")], dir)?)
+            .context("gh api gave bad JSON")?;
+    let repo_id = repository["id"]
+        .as_u64()
+        .context("repository has no numeric id")?;
+    Ok(PrInfo {
+        repo,
+        number,
+        sha,
+        repo_id,
+    })
+}
