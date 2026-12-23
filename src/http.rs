@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
+use ureq::tls::{RootCerts, TlsConfig};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -18,6 +19,13 @@ pub fn get(url: &str, bearer: Option<&str>) -> Result<Reply> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .http_status_as_error(false)
+        // The system's certificates, and SSL_CERT_FILE: a cloud session's
+        // proxy signs with its own authority.
+        .tls_config(
+            TlsConfig::builder()
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build();
     let agent = ureq::Agent::new_with_config(config);
     let mut request = agent.get(url);

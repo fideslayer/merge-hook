@@ -15,7 +15,7 @@ gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", rev
 polyhook = "0.2.1"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
-ureq = "3"
+ureq = { version = "3", features = ["platform-verifier"] }
 url = "2"
 
 [dev-dependencies]
