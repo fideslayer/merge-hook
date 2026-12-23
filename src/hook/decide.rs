@@ -98,7 +98,8 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     let by_name = seen
         .repo
         .as_ref()
-        .is_some_and(|repo| tracked.contains_key(repo));
+        // GitHub names ignore letter case.
+        .is_some_and(|repo| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo)));
     let by_id = seen
         .repo_id
         .is_some_and(|id| tracked.values().any(|v| v.as_u64() == Some(id)));

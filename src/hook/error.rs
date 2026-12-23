@@ -22,6 +22,8 @@ pub enum CheckError {
     NoPrUrl,
     UnexpectedPrUrl,
     NoRepositoryName,
+    GitSpawn(std::io::Error),
+    GitTimedOut,
     NoRepositoryId,
     NoSystemId,
     /// The pull request a GraphQL merge targets cannot be told.
@@ -73,6 +75,8 @@ impl fmt::Display for CheckError {
             Self::NoHeadCommit => write!(f, "the pull request has no head commit"),
             Self::NoPrUrl => write!(f, "the pull request has no URL"),
             Self::UnexpectedPrUrl => write!(f, "unexpected pull request URL"),
+            Self::GitSpawn(cause) => write!(f, "cannot run git: {cause}"),
+            Self::GitTimedOut => write!(f, "git timed out"),
             Self::NoRepositoryName => write!(f, "the repository has no full name"),
             Self::NoRepositoryId => write!(f, "repository has no numeric id"),
             Self::NoSystemId => write!(f, "a System in the registry has no id"),

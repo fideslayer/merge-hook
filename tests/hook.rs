@@ -509,7 +509,11 @@ fn mcp_merge_without_pull_number_untracked_allows_with_warning() {
 fn a_tracked_repository_named_by_host_or_url_still_blocks() {
     let home = home(BAD_BASE);
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
-    for repo in ["github.com/acme/api", "https://github.com/acme/api"] {
+    for repo in [
+        "github.com/acme/api",
+        "https://github.com/acme/api",
+        "Acme/API",
+    ] {
         let command = format!("gh pr merge 5 -R {repo}");
         let out = answer(&home, &gh_for_5(), &command, "/work");
         assert!(denied(&out), "{repo}: {out}");

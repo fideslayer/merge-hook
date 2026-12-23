@@ -133,8 +133,8 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<Output> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir);
     let output = finish(&mut cmd)
-        .map_err(|e| CheckError::NoBranch(format!("cannot run git: {e}")))?
-        .ok_or_else(|| CheckError::NoBranch("git timed out".to_owned()))?;
+        .map_err(CheckError::GitSpawn)?
+        .ok_or(CheckError::GitTimedOut)?;
     Ok(output)
 }
 
