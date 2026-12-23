@@ -1,6 +1,6 @@
 [package]
 name = "merge-hook"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Local FidesLayer merge check: blocks an AI agent's pull request merge until FidesLayer approves the commit"
@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", tag = "v0.2.0" }
+gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", rev = "e1d15aa0bf7d3dbc49f6f6a9ea3c692fa3c32f36" }
 polyhook = "0.2.1"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

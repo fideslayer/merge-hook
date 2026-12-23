@@ -4,6 +4,7 @@
 pub mod decide;
 pub mod github;
 pub mod registry;
+mod rest;
 pub mod target;
 
 use std::cell::RefCell;

@@ -212,8 +212,8 @@ dependencies = [
 
 [[package]]
 name = "gh-pr-merge-hook"
-version = "0.2.0"
-source = "git+https://github.com/fideslayer/gh-pr-merge-hook?tag=v0.2.0#70725e79f7a491f14b0d0fef3b420b828244d0af"
+version = "0.3.0"
+source = "git+https://github.com/fideslayer/gh-pr-merge-hook?rev=e1d15aa0bf7d3dbc49f6f6a9ea3c692fa3c32f36#e1d15aa0bf7d3dbc49f6f6a9ea3c692fa3c32f36"
 dependencies = [
  "polyhook",
  "serde_json",
@@ -412,7 +412,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "merge-hook"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gh-pr-merge-hook",

@@ -36,14 +36,17 @@ find each pull request. If `gh` is missing, the hook says to install it. If
 A merge is any `gh pr merge` call, or a `gh api` call to the merge endpoint or
 a GraphQL `mergePullRequest` or `enablePullRequestAutoMerge`, including inside
 chains, pipes and `bash -c`. An MCP tool call is a merge when its tool name
-ends in `merge_pull_request`; its `owner`, `repo` and `pull_number` arguments
+ends in `merge_pull_request` or `enable_pr_auto_merge`; its `owner`, `repo` and `pull_number` arguments
 name the pull request. The merge detection comes from
-[gh-pr-merge-hook](https://github.com/fideslayer/gh-pr-merge-hook) v0.2.0.
+[gh-pr-merge-hook](https://github.com/fideslayer/gh-pr-merge-hook) v0.3.0.
+It includes the auto-merge route of Claude Code cloud sessions
+(`pulls/<number>/ccr/auto_merge`).
 
 For each merge, the hook:
 
 1. Finds the repository, the pull request and its head commit with `gh`, in the
-   directory the merge runs in.
+   directory the merge runs in. Where GitHub's GraphQL API is refused, as in
+   Claude Code cloud sessions, it uses the REST API.
 2. Lists the Systems of the repository in the FidesLayer registry.
 3. Blocks the merge unless every System has an `approved` validation for that
    commit.
@@ -60,7 +63,8 @@ The library never prints a token. Each call has a timeout of 15 seconds.
 
 ## Known gaps
 
-- Only Bash commands and MCP tools named `*merge_pull_request` are checked. Other
+- Only Bash commands and MCP tools named `*merge_pull_request` or
+  `*enable_pr_auto_merge` are checked. Other
   MCP tools that merge a pull request are not seen.
 - An MCP merge without `pull_number` is unverified. It is blocked only when its
   repository is tracked.

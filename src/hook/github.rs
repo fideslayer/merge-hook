@@ -12,12 +12,16 @@ use gh_pr_merge_hook::Merge;
 use regex::Regex;
 use serde_json::Value;
 
+use super::rest;
+
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
 /// Exit code gh uses for "authentication required".
 const GH_AUTH_REQUIRED: i32 = 4;
 const NOT_INSTALLED: &str =
     "gh is not installed. Install the GitHub CLI (gh), then run `gh auth login`.";
 const NOT_SIGNED_IN: &str = "gh is not signed in. Run `gh auth login`.";
+/// The text of the refusal in a session that has no GraphQL API.
+const NO_GRAPHQL: &str = "GraphQL is not available";
 static PR_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)").expect("valid regex")
 });
@@ -114,8 +118,14 @@ pub fn resolve(gh: &dyn Gh, merge: &Merge, dir: Option<&Path>) -> Result<PrInfo>
         view.extend(["-R".to_owned(), repo.clone()]);
     }
     view.extend(["--json".to_owned(), "headRefOid,url".to_owned()]);
-    let info: Value =
-        serde_json::from_str(&gh.run(&view, dir)?).context("gh pr view gave bad JSON")?;
+    let info: Value = match gh.run(&view, dir) {
+        Ok(out) => serde_json::from_str(&out).context("gh pr view gave bad JSON")?,
+        // Cloud agent sessions refuse GraphQL, so ask the REST API instead.
+        Err(err) if err.to_string().contains(NO_GRAPHQL) => {
+            rest::view(gh, merge.pr.as_deref(), merge.repo.as_deref(), dir)?
+        }
+        Err(err) => return Err(err),
+    };
     let sha = info["headRefOid"]
         .as_str()
         .context("gh pr view gave no head commit")?
