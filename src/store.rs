@@ -2,8 +2,11 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Map, Value};
@@ -17,11 +20,16 @@ pub fn load_json(path: &Path) -> Option<Value> {
 }
 
 /// Write `value` to `path` atomically with `mode`. Creates the folder as `0700`.
+/// Windows has no mode bits, so there `mode` is ignored.
 pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
     let dir = path
         .parent()
         .ok_or(CheckError::BadSavePath("path has no folder"))?;
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dir)?;
     let name = path
         .file_name()
         .ok_or(CheckError::BadSavePath("path has no file name"))?;
@@ -34,16 +42,32 @@ pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
         name.to_string_lossy(),
         std::process::id()
     ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&tmp)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(mode);
+    let mut file = options.open(&tmp)?;
     file.write_all(format!("{}\n", serde_json::to_string_pretty(value)?).as_bytes())?;
     drop(file);
+    #[cfg(unix)]
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
-    fs::rename(&tmp, path)?;
+    #[cfg(not(unix))]
+    let _ = mode;
+    rename(&tmp, path)?;
     Ok(())
+}
+
+/// Rename `from` to `to`. Windows fails a rename while another process holds
+/// the file, so it retries there: 10 more times, 50 ms apart. Unix does not retry.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let retries = if cfg!(windows) { 10 } else { 0 };
+    for _ in 0..retries {
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    fs::rename(from, to)
 }
 
 /// Repositories that have a System, mapped to their numeric id.
