@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use gh_pr_merge_hook::{HookResponse, handle};
+use gh_pr_merge_hook::{HookError, HookResponse, handle};
 use serde_json::{Value, json};
 
 use crate::TokenSource;
@@ -34,12 +34,11 @@ pub fn run(mut input: impl Read, mut out: impl Write, guard: &Guard) -> ExitCode
     }
     let event = match polyhook::read_from(&mut raw.as_slice()) {
         Ok(event) => event,
-        Err(err) => {
-            eprintln!("merge-hook: cannot read the hook event: {err}");
-            // Block only input that may be a merge. Other bad input passes.
-            let text = String::from_utf8_lossy(&raw).to_lowercase();
-            let may_merge = text.contains("gh") && text.contains("merge");
-            return ExitCode::from(if may_merge { 2 } else { 0 });
+        Err(cause) => {
+            // The library owns the rule: only input that may be a merge blocks.
+            let error = HookError::unreadable(&raw, cause);
+            eprintln!("merge-hook: {error}");
+            return ExitCode::from(if error.blocks() { 2 } else { 0 });
         }
     };
     let cwd = serde_json::from_slice::<Value>(&raw)

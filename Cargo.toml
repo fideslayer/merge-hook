@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", rev = "e1d15aa0bf7d3dbc49f6f6a9ea3c692fa3c32f36" }
+gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", rev = "0b2b7283f28f2597399c5c16e453d110af07063e" }
 polyhook = "0.2.1"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
