@@ -32,6 +32,8 @@ pub enum CheckError {
     UnknownMcpTarget,
     /// The directory a merge runs in cannot be told.
     UnknownDirectory,
+    /// `GH_REPO` names the repository of a `gh api` placeholder.
+    UnknownRepository,
     /// `gh api` failed for this path.
     Read(String, anyhow::Error),
     /// The answer of this command is not JSON.
@@ -89,6 +91,10 @@ impl fmt::Display for CheckError {
             Self::UnknownMcpTarget => {
                 write!(f, "cannot tell which pull request the MCP merge targets")
             }
+            Self::UnknownRepository => write!(
+                f,
+                "cannot tell which repository GH_REPO names. Merge with the pull request number and -R owner/repo"
+            ),
             Self::UnknownDirectory => write!(f, "cannot tell which directory the merge runs in"),
             Self::Read(path, _) => write!(f, "cannot read {path}"),
             Self::BadJson(command, _) => write!(f, "{command} gave bad JSON"),

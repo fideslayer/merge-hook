@@ -539,17 +539,11 @@ fn the_placeholder_repository_is_looked_up_from_the_directory() {
 }
 
 #[test]
-fn the_placeholder_with_gh_repo_is_not_checked_in_the_directory() {
-    let fake = registry(json!({ "systems": [] }), &[]);
-    let home = home(&fake.url);
+fn the_placeholder_with_gh_repo_looks_nothing_up() {
+    let home = home(BAD_BASE);
     let gh = gh_for_5();
     let command = "GH_REPO=other/repo gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
-    answer(&home, &gh, command, "/work");
-    let views = gh.view_calls();
-    assert!(
-        views
-            .iter()
-            .all(|(args, _)| args.contains(&"-R".to_owned())),
-        "{views:?}"
-    );
+    let out = answer(&home, &gh, command, "/work");
+    assert!(warning(&out).contains("GH_REPO"), "{out}");
+    assert_eq!(gh.call_count(), 0);
 }

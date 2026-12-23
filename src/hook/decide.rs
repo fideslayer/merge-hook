@@ -44,9 +44,12 @@ fn verify(
     // `gh api repos/{owner}/{repo}/...` means the repository of the directory:
     // `-R {owner}/{repo}` would be taken literally.
     let mut merge = merge.clone();
-    // Not with GH_REPO, which fills the placeholder with another repository:
-    // the literal name then fails the lookup.
-    if merge.repo.as_deref() == Some("{owner}/{repo}") && !command.contains("GH_REPO") {
+    if merge.repo.as_deref() == Some("{owner}/{repo}") {
+        // GH_REPO fills the placeholder with a repository the hook cannot read,
+        // and a lookup would fill it from the directory instead.
+        if command.contains("GH_REPO") {
+            return Err(CheckError::UnknownRepository.into());
+        }
         merge.repo = None;
     }
     let merge = &merge;
