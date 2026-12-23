@@ -72,6 +72,11 @@ The hook never prints a token. Each call has a timeout of 15 seconds.
   seen.
 - A command that hides `gh` (a variable, an alias, a script file) is not seen.
 - A GraphQL merge without a pull request number is unverified.
+- The approval covers the head commit seen at check time. A merge with
+  `--match-head-commit <sha>` is blocked when `<sha>` is not that commit. A
+  merge without the flag is not pinned: a push between the check and the merge
+  is not caught. The flag is not added for you, because that would change
+  every normal `gh pr merge`. The REST merge endpoint has no pin check.
 
 ## Develop
 

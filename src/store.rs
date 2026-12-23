@@ -28,8 +28,15 @@ pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
     let dir = path.parent().context("path has no folder")?;
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let name = path.file_name().context("path has no file name")?;
-    let tmp = path.with_file_name(format!("{}.tmp", name.to_string_lossy()));
-    let _ = fs::remove_file(&tmp);
+    // Unique per process and call, so two writers never share a temp file.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let tmp = path.with_file_name(format!(
+        "{}.{}.{nonce}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -53,7 +60,7 @@ pub fn tracked(config: &Config) -> Map<String, Value> {
 pub fn remember_tracked(config: &Config, repo: &str, repo_id: u64) -> Result<()> {
     let mut map = tracked(config);
     map.insert(repo.to_owned(), Value::from(repo_id));
-    save_json(&config.tracked_path(), &Value::Object(map), 0o644)
+    save_json(&config.tracked_path(), &Value::Object(map), 0o600)
 }
 
 /// Read Claude Code settings. A missing file is an empty object. Invalid JSON

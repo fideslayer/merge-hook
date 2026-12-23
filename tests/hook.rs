@@ -387,3 +387,103 @@ fn block_is_written_as_pre_tool_use_deny() {
             .contains("blocked")
     );
 }
+
+#[test]
+fn unknown_directory_with_known_repo_blocks_when_tracked() {
+    // No PR number and an unknown directory: the repository is still known from -R.
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let gh = gh_for_5();
+    let out = answer(
+        &home,
+        &gh,
+        "cd $HOME/api && gh pr merge -R acme/api",
+        "/work",
+    );
+    assert!(denied(&out), "{out}");
+    assert_eq!(gh.call_count(), 0);
+}
+
+#[test]
+fn system_without_id_is_an_error_not_a_null_url() {
+    let fake = registry(json!({ "systems": [{ "name": "A" }] }), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    // The repository has a System, so it is tracked: the error blocks.
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    let reqs = fake.requests.lock().unwrap();
+    assert!(
+        reqs.iter().all(|r| !r.path.contains("null")),
+        "{:?}",
+        reqs.iter().map(|r| &r.path).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn system_without_name_shows_a_label_not_its_id() {
+    let fake = registry(
+        json!({ "systems": [{ "system_id": "s1" }] }),
+        &[("s1", 200, json!({ "status": "pending" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("- unnamed System: pending"), "{out}");
+    assert!(!out.contains("- s1:"), "{out}");
+}
+
+#[test]
+fn approved_head_is_pinned_when_match_head_commit_differs() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(
+        &home,
+        &gh_for_5(),
+        "gh pr merge 5 -R acme/api --match-head-commit 0000000000000000",
+        "/work",
+    );
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("--match-head-commit"), "{out}");
+}
+
+#[test]
+fn approved_head_is_allowed_when_match_head_commit_is_the_same() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let out = answer(
+        &home,
+        &gh_for_5(),
+        "gh pr merge 5 -R acme/api --match-head-commit=abc123def456789",
+        "/work",
+    );
+    assert_eq!(out, "");
+}
+
+#[test]
+fn tracked_file_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    answer(&home, &gh_for_5(), MERGE, "/work");
+    let mode = std::fs::metadata(home.config.tracked_path())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+}

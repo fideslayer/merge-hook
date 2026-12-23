@@ -133,3 +133,27 @@ fn store_expired(config: &merge_hook::config::Config, base: &str) {
     )
     .unwrap();
 }
+
+#[test]
+fn oauth_error_is_reported_before_a_state_mismatch() {
+    let challenge = Arc::new(Mutex::new(String::new()));
+    let (fake, _) = oauth(challenge.clone());
+    let home = home(&fake.url);
+    let mut open = |address: &str| {
+        let url = Url::parse(address).unwrap();
+        let params: HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let callback = format!(
+            "{}?error=access_denied&state=forged",
+            params["redirect_uri"]
+        );
+        std::thread::spawn(move || {
+            let _ = ureq::get(&callback).call();
+        });
+    };
+    let err = login::login(&home.config, &mut open).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("sign-in was refused (access_denied)"),
+        "{err}"
+    );
+}

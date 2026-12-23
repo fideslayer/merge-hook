@@ -39,6 +39,8 @@ fn verify(
     command: &str,
     seen: &mut Seen,
 ) -> anyhow::Result<Option<String>> {
+    // Record the repository from -R first, so a later failure still knows it.
+    seen.repo = merge.repo.clone();
     let dir = target::merge_dir(cwd, command, merge.cd.as_deref());
     if merge.via == Via::GraphQl && merge.pr.is_none() {
         anyhow::bail!("cannot tell which pull request the GraphQL merge targets");
@@ -46,11 +48,35 @@ fn verify(
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
         anyhow::bail!("cannot tell which directory the merge runs in");
     }
-    seen.repo = merge.repo.clone();
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());
     seen.repo_id = Some(info.repo_id);
-    registry::check(guard.config, &info)
+    let verdict = registry::check(guard.config, &info)?;
+    if verdict.is_none()
+        && let Some(pinned) = pinned_head(&merge.args)
+        && !info.sha.starts_with(&pinned)
+    {
+        // gh would merge a different commit than the one FidesLayer checked.
+        let short: String = info.sha.chars().take(12).collect();
+        return Ok(Some(format!(
+            "FidesLayer merge hook blocked this merge: --match-head-commit {pinned} is not the checked commit {short}. Retry with the approved commit.\n"
+        )));
+    }
+    Ok(verdict)
+}
+
+/// The commit named by `--match-head-commit`, in either argument form.
+fn pinned_head(args: &[String]) -> Option<String> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--match-head-commit" {
+            return iter.next().cloned();
+        }
+        if let Some(value) = arg.strip_prefix("--match-head-commit=") {
+            return Some(value.to_owned());
+        }
+    }
+    None
 }
 
 /// Block when the repository is tracked. Otherwise allow with a visible warning.

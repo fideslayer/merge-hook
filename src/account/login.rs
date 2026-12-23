@@ -74,11 +74,11 @@ pub fn login(config: &Config, open: &mut dyn FnMut(&str)) -> Result<()> {
     open(url.as_str());
 
     let params = wait_for_callback(&listener, CALLBACK_WAIT)?;
-    if params.get("state") != Some(&state) {
-        bail!("sign-in state did not match, run login again");
-    }
     if let Some(error) = params.get("error") {
         bail!("sign-in was refused ({error})");
+    }
+    if params.get("state") != Some(&state) {
+        bail!("sign-in state did not match, run login again");
     }
     let code = params
         .get("code")

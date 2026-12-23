@@ -33,8 +33,9 @@ pub fn check(config: &Config, info: &PrInfo) -> Result<Option<String>> {
     let mut problems = Vec::new();
     for system in systems {
         let sid = match &system["system_id"] {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
+            Value::String(s) if !s.is_empty() => s.clone(),
+            Value::Number(n) => n.to_string(),
+            _ => bail!("a System in the registry has no id"),
         };
         let mut url = endpoint(&config.registry_url, &["systems", &sid, "pr-validations"])?;
         url.query_pairs_mut()
@@ -55,7 +56,11 @@ pub fn check(config: &Config, info: &PrInfo) -> Result<Option<String>> {
             .or_else(|| answer.body.get("status"))
             .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
             .unwrap_or_else(|| format!("HTTP {}", answer.status));
-        let name = system.get("name").and_then(Value::as_str).unwrap_or(&sid);
+        let name = system
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("unnamed System");
         problems.push(format!("- {name}: {reason}"));
     }
     if problems.is_empty() {
