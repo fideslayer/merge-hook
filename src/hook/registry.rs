@@ -5,21 +5,21 @@ use serde_json::Value;
 use url::Url;
 
 use super::github::PrInfo;
-use crate::account::token::{self, RELOGIN};
+use crate::TokenSource;
 use crate::config::Config;
 use crate::http;
 use crate::store;
 
 /// `Ok(None)` allows the merge. `Ok(Some(message))` blocks it.
-pub fn check(config: &Config, info: &PrInfo) -> Result<Option<String>> {
-    let bearer = token::access_token(config)?;
+pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result<Option<String>> {
+    let bearer = tokens.token().map_err(|why| anyhow!(why))?;
     let systems_url = endpoint(
         &config.registry_url,
         &["github-repositories", &info.repo_id.to_string(), "systems"],
     )?;
     let reply = http::get(systems_url.as_str(), Some(&bearer))?;
     if reply.status == 401 {
-        bail!("sign-in was refused, {RELOGIN}");
+        bail!("sign-in was refused, {}", config.sign_in_hint);
     }
     let systems = match reply.body.get("systems") {
         Some(Value::Array(list)) if reply.status == 200 => list,
@@ -43,7 +43,7 @@ pub fn check(config: &Config, info: &PrInfo) -> Result<Option<String>> {
             .append_pair("repository_id", &info.repo_id.to_string());
         let answer = http::get(url.as_str(), Some(&bearer))?;
         if answer.status == 401 {
-            bail!("sign-in was refused, {RELOGIN}");
+            bail!("sign-in was refused, {}", config.sign_in_hint);
         }
         if answer.status == 200
             && answer.body.get("status").and_then(Value::as_str) == Some("approved")

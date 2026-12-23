@@ -58,7 +58,7 @@ fn verify(
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());
     seen.repo_id = Some(info.repo_id);
-    let verdict = registry::check(guard.config, &info)?;
+    let verdict = registry::check(guard.config, guard.tokens, &info)?;
     if verdict.is_none()
         && let Some(pinned) = pinned_head(&merge.args)
         && !info.sha.starts_with(&pinned)
