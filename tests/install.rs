@@ -65,7 +65,31 @@ fn install_keeps_other_settings_and_is_idempotent() {
             .count(),
         1
     );
-    assert_eq!(data["hooks"]["PreToolUse"][1]["matcher"], "Bash");
+    assert_eq!(
+        data["hooks"]["PreToolUse"][1]["matcher"],
+        "Bash|mcp__.*merge_pull_request"
+    );
+}
+
+#[test]
+fn install_replaces_an_older_entry_of_this_hook() {
+    let home = home("http://127.0.0.1:1");
+    write_settings(
+        &home,
+        &json!({ "hooks": { "PreToolUse": [
+            { "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"/old/fideslayer/merge-hook\" hook" }] },
+            { "matcher": "Write", "hooks": [{ "type": "command", "command": "echo keep" }] }
+        ] } }),
+    );
+    install::install(&home.config, &fake_binary(&home)).unwrap();
+    let data: Value =
+        serde_json::from_str(&fs::read_to_string(home.config.settings_path()).unwrap()).unwrap();
+    let cmds = commands(&data);
+    assert!(!cmds.iter().any(|c| c.contains("/old/")), "{cmds:?}");
+    assert!(cmds.contains(&"echo keep".to_owned()));
+    let pre = data["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(pre.len(), 2);
+    assert_eq!(pre[1]["matcher"], "Bash|mcp__.*merge_pull_request");
 }
 
 #[test]

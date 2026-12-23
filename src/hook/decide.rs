@@ -41,10 +41,17 @@ fn verify(
 ) -> anyhow::Result<Option<String>> {
     // Record the repository from -R first, so a later failure still knows it.
     seen.repo = merge.repo.clone();
-    let dir = target::merge_dir(cwd, command, merge.cd.as_deref());
     if merge.via == Via::GraphQl && merge.pr.is_none() {
         anyhow::bail!("cannot tell which pull request the GraphQL merge targets");
     }
+    if merge.via == Via::Mcp && (merge.pr.is_none() || merge.repo.is_none()) {
+        anyhow::bail!("cannot tell which pull request the MCP merge targets");
+    }
+    // An MCP call names its repository and pull request. The working directory does not apply.
+    let dir = match merge.via {
+        Via::Mcp => None,
+        _ => target::merge_dir(cwd, command, merge.cd.as_deref()),
+    };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
         anyhow::bail!("cannot tell which directory the merge runs in");
     }

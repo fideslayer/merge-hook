@@ -1,8 +1,8 @@
 //! Merge detection, as the library reports it. Maps the Python
-//! DetectionTests cases. The MCP-tool cases have no Rust counterpart: the
-//! library only detects Bash commands.
+//! DetectionTests cases, including the MCP-tool cases.
 
-use gh_pr_merge_hook::{Merge, Via, detect};
+use gh_pr_merge_hook::{HookResponse, Merge, Via, detect, handle};
+use serde_json::{Value, json};
 
 fn only(command: &str) -> Merge {
     let merges = detect(command);
@@ -102,4 +102,40 @@ fn every_merge_in_one_command_is_reported() {
         detect("gh pr merge 5 -R acme/api && gh pr merge 6 -R acme/api").len(),
         2
     );
+}
+
+/// The merges an MCP tool call makes, as the library reports them.
+fn mcp_merges(tool: &str, input: Value) -> Vec<Merge> {
+    let raw = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": input,
+        "cwd": "/work",
+        "session_id": "s1",
+    })
+    .to_string();
+    let event = polyhook::read_from(&mut raw.as_bytes()).expect("event");
+    let mut merges = Vec::new();
+    handle(&event, |merge, _| {
+        merges.push(merge.clone());
+        HookResponse::approve()
+    });
+    merges
+}
+
+#[test]
+fn mcp_merge_tool_is_detected() {
+    let input = json!({ "owner": "acme", "repo": "api", "pull_number": 5 });
+    let merges = mcp_merges("mcp__github__merge_pull_request", input);
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].via, Via::Mcp);
+    assert_eq!(merges[0].repo.as_deref(), Some("acme/api"));
+    assert_eq!(merges[0].pr.as_deref(), Some("5"));
+}
+
+#[test]
+fn other_mcp_tools_are_ignored() {
+    let input = json!({ "owner": "acme", "repo": "api", "pull_number": 5 });
+    assert!(mcp_merges("mcp__github__create_pull_request", input.clone()).is_empty());
+    assert!(mcp_merges("mcp__github__get_pull_request", input).is_empty());
 }
