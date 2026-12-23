@@ -1,0 +1,55 @@
+name: Publish
+
+on:
+  pull_request:
+    paths: ["Cargo.*", "src/**", "tests/**", "examples/**", "README.md", "LICENSE*", ".github/workflows/publish.yml"]
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo publish --dry-run --locked
+
+  publish:
+    needs: dry-run
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Check that the tag matches the crate version
+        run: test "${GITHUB_REF_NAME}" = "v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+      - name: Publish to crates.io
+        env:
+          FIRST_PUBLISH_TOKEN: ${{ secrets.CARGO_FIRST_PUBLISH_TOKEN }}
+        run: |
+          set -eu
+          if [ -n "$FIRST_PUBLISH_TOKEN" ]; then
+            token="$FIRST_PUBLISH_TOKEN"
+          else
+            # Trusted publishing: exchange a GitHub OIDC token for a short-lived crates.io token.
+            oidc=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=crates.io" | jq -r '.value')
+            token=$(curl -sSf -X POST https://crates.io/api/v1/trusted_publishing/tokens \
+              -H 'Content-Type: application/json' \
+              -d "$(jq -n --arg jwt "$oidc" '{jwt: $jwt}')" | jq -r '.token')
+          fi
+          if [ -z "$token" ] || [ "$token" = "null" ]; then
+            echo "No crates.io token obtained." >&2
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          CARGO_REGISTRY_TOKEN="$token" cargo publish --locked

@@ -238,7 +238,8 @@ dependencies = [
 [[package]]
 name = "gh-pr-merge-hook"
 version = "0.3.0"
-source = "git+https://github.com/fideslayer/gh-pr-merge-hook?rev=d12208e6cc22f6038b28f41bb3f5dfd790a68b83#d12208e6cc22f6038b28f41bb3f5dfd790a68b83"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dac2f949d5738c3a1efe87a9bf2d7a19f65fedfbea4d913e7a6a825ba746f3a"
 dependencies = [
  "polyhook",
  "serde_json",

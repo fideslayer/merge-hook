@@ -7,11 +7,12 @@ description = "Local FidesLayer merge check: blocks an AI agent's pull request m
 license-file = "LICENSE"
 repository = "https://github.com/fideslayer/merge-hook"
 readme = "README.md"
-publish = false
+keywords = ["fideslayer", "merge", "ai-agent", "github"]
+categories = ["development-tools"]
 
 [dependencies]
 anyhow = "1"
-gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", rev = "d12208e6cc22f6038b28f41bb3f5dfd790a68b83" }
+gh-pr-merge-hook = "0.3.0"
 polyhook = "0.2.1"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
