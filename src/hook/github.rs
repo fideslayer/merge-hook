@@ -1,17 +1,23 @@
 //! Resolves a merge's pull request with the `gh` CLI, in the merge's directory.
 
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use gh_pr_merge_hook::Merge;
 use regex::Regex;
 use serde_json::Value;
 
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
+/// Exit code gh uses for "authentication required".
+const GH_AUTH_REQUIRED: i32 = 4;
+const NOT_INSTALLED: &str =
+    "gh is not installed. Install the GitHub CLI (gh), then run `gh auth login`.";
+const NOT_SIGNED_IN: &str = "gh is not signed in. Run `gh auth login`.";
 static PR_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)").expect("valid regex")
 });
@@ -21,16 +27,33 @@ pub trait Gh {
     fn run(&self, args: &[String], dir: Option<&Path>) -> Result<String>;
 }
 
-pub struct Cli;
+/// Runs the `gh` program. `program` is `gh` unless a test points it elsewhere.
+pub struct Cli {
+    pub program: PathBuf,
+}
+
+impl Default for Cli {
+    fn default() -> Self {
+        Self {
+            program: PathBuf::from("gh"),
+        }
+    }
+}
 
 impl Gh for Cli {
     fn run(&self, args: &[String], dir: Option<&Path>) -> Result<String> {
-        let mut cmd = Command::new("gh");
+        let mut cmd = Command::new(&self.program);
         cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(dir) = dir {
             cmd.current_dir(dir);
         }
-        let mut child = cmd.spawn().context("cannot run gh")?;
+        let mut child = cmd.spawn().map_err(|err| {
+            if err.kind() == ErrorKind::NotFound {
+                anyhow!(NOT_INSTALLED)
+            } else {
+                anyhow!("cannot run gh: {err}")
+            }
+        })?;
         let deadline = Instant::now() + GH_TIMEOUT;
         loop {
             if child.try_wait()?.is_some() {
@@ -45,15 +68,19 @@ impl Gh for Cli {
         }
         let output = child.wait_with_output()?;
         if !output.status.success() {
+            // gh exits 4 when no account is signed in. Its stderr is not shown:
+            // it can hold a token.
+            if output.status.code() == Some(GH_AUTH_REQUIRED) {
+                bail!(NOT_SIGNED_IN);
+            }
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            bail!(
-                "{}",
-                if stderr.is_empty() {
-                    "gh failed".to_owned()
-                } else {
-                    stderr
-                }
-            );
+            if !stderr.is_empty() {
+                bail!("{stderr}");
+            }
+            match output.status.code() {
+                Some(code) => bail!("gh failed with exit code {code}."),
+                None => bail!("gh failed."),
+            }
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }

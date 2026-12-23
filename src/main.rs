@@ -24,7 +24,7 @@ fn main() -> ExitCode {
         "hook" => {
             let guard = Guard {
                 config: &config,
-                gh: &Cli,
+                gh: &Cli::default(),
             };
             return hook::run(io::stdin().lock(), io::stdout().lock(), &guard);
         }

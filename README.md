@@ -25,6 +25,10 @@ protection.
    ./merge-hook-aarch64-apple-darwin install
    ```
 
+The hook needs `gh` (the GitHub CLI) installed and signed in. It runs `gh` to
+find each pull request. If `gh` is missing, the hook says to install it. If
+`gh` is not signed in, the hook says to run `gh auth login`.
+
 `install` copies the binary to `~/.fideslayer/merge-hook`, adds one
 `PreToolUse` entry for the `Bash` tool to Claude Code's `settings.json`, and
 then starts sign-in in the browser. Other settings and the file mode of
