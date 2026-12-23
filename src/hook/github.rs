@@ -1,10 +1,11 @@
 //! Resolves a merge's pull request with the `gh` CLI, in the merge's directory.
 
 use std::io::ErrorKind;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
-use std::thread::sleep;
+use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -15,7 +16,7 @@ use serde_json::Value;
 use super::error::CheckError;
 use super::rest;
 
-const GH_TIMEOUT: Duration = Duration::from_secs(15);
+const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Exit code gh uses for "authentication required".
 const GH_AUTH_REQUIRED: i32 = 4;
 /// The text of the refusal in a session that has no GraphQL API.
@@ -45,7 +46,7 @@ impl Default for Cli {
 impl Gh for Cli {
     fn run(&self, args: &[String], dir: Option<&Path>) -> Result<String> {
         let mut cmd = Command::new(&self.program);
-        cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.args(args);
         if let Some(dir) = dir {
             // A missing directory makes spawn fail with NotFound, like a missing gh.
             if !dir.is_dir() {
@@ -53,27 +54,16 @@ impl Gh for Cli {
             }
             cmd.current_dir(dir);
         }
-        let mut child = cmd.spawn().map_err(|err| {
-            if err.kind() == ErrorKind::NotFound {
-                CheckError::GhNotInstalled
-            } else {
-                CheckError::GhSpawn(err.to_string())
-            }
-        })?;
-        let deadline = Instant::now() + GH_TIMEOUT;
-        loop {
-            if child.try_wait()?.is_some() {
-                break;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                let command = args.first().cloned().unwrap_or_default();
-                return Err(CheckError::GhTimedOut(command).into());
-            }
-            sleep(Duration::from_millis(20));
-        }
-        let output = child.wait_with_output()?;
+        let command = args.first().cloned().unwrap_or_default();
+        let output = finish(&mut cmd)
+            .map_err(|err| {
+                if err.kind() == ErrorKind::NotFound {
+                    CheckError::GhNotInstalled
+                } else {
+                    CheckError::GhSpawn(err.to_string())
+                }
+            })?
+            .ok_or(CheckError::GhTimedOut(command))?;
         if !output.status.success() {
             // gh exits 4 when no account is signed in. Its stderr is not shown:
             // it can hold a token.
@@ -97,6 +87,42 @@ impl Gh for Cli {
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
+}
+
+/// Run `cmd` to its end. `None` when it takes too long. Both pipes are read
+/// while it runs: a large answer would otherwise fill one and stall it.
+pub(super) fn finish(cmd: &mut Command) -> std::io::Result<Option<Output>> {
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let deadline = Instant::now() + CALL_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            // The readers are left behind: a grandchild can hold a pipe open.
+            child.wait()?;
+            return Ok(None);
+        }
+        sleep(Duration::from_millis(20));
+    };
+    Ok(Some(Output {
+        status,
+        stdout: stdout.join().unwrap_or_else(|_| Ok(Vec::new()))?,
+        stderr: stderr.join().unwrap_or_else(|_| Ok(Vec::new()))?,
+    }))
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<std::io::Result<Vec<u8>>> {
+    spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut bytes)?;
+        }
+        Ok(bytes)
+    })
 }
 
 /// The pull request a merge targets, with the commit and repository id.

@@ -2,12 +2,13 @@
 //! refuse GitHub's GraphQL API, which `gh pr view` uses.
 
 use std::path::Path;
+use std::process::{Command, Output};
 
 use anyhow::Result;
 use serde_json::Value;
 
 use super::error::CheckError;
-use super::github::{Gh, PR_URL};
+use super::github::{Gh, PR_URL, finish};
 
 /// Return the pull request as `gh pr view --json headRefOid,url` would.
 /// `pr` is a number, a URL, a branch, `owner:branch`, or `None` for the
@@ -128,13 +129,18 @@ fn json(gh: &dyn Gh, args: &[&str], path: &str, dir: Option<&Path>) -> Result<Va
     serde_json::from_str(&out).map_err(|e| CheckError::BadJson(format!("gh api {path}"), e).into())
 }
 
+fn run_git(dir: &Path, args: &[&str]) -> Result<Output> {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(dir);
+    let output = finish(&mut cmd)
+        .map_err(|e| CheckError::NoBranch(format!("cannot run git: {e}")))?
+        .ok_or_else(|| CheckError::NoBranch("git timed out".to_owned()))?;
+    Ok(output)
+}
+
 /// A `git config` value. Exit code 1 means the key is not set.
 fn git_config(dir: &Path, key: &str) -> Result<Option<String>> {
-    let output = std::process::Command::new("git")
-        .args(["config", "--get", key])
-        .current_dir(dir)
-        .output()
-        .map_err(|e| CheckError::NoBranch(format!("cannot run git: {e}")))?;
+    let output = run_git(dir, &["config", "--get", key])?;
     if output.status.success() {
         let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         return Ok(Some(value));
@@ -149,11 +155,7 @@ fn git_config(dir: &Path, key: &str) -> Result<Option<String>> {
 
 /// One line of `git` output, with git's own words when it fails.
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| CheckError::NoBranch(format!("cannot run git: {e}")))?;
+    let output = run_git(dir, args)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         let cause = format!("git {} failed, {}: {stderr}", args[0], output.status);
@@ -171,7 +173,7 @@ fn owner_of(url: &str) -> Option<String> {
 }
 
 /// `owner/name` from a `-R` value: `owner/name`, `github.com/owner/name` or its URL.
-fn slug(repo: &str) -> Result<String> {
+pub(super) fn slug(repo: &str) -> Result<String> {
     let trimmed = repo.trim_end_matches('/').trim_end_matches(".git");
     let rest = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
     let rest = rest

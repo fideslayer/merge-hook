@@ -31,39 +31,22 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
     }
     store::remember_tracked(config, &info.repo, info.repo_id)?;
 
-    let mut problems = Vec::new();
-    for system in systems {
-        let sid = match &system["system_id"] {
-            Value::String(s) if !s.is_empty() => s.clone(),
-            Value::Number(n) => n.to_string(),
-            _ => return Err(CheckError::NoSystemId.into()),
-        };
-        let mut url = endpoint(&config.registry_url, &["systems", &sid, "pr-validations"])?;
-        url.query_pairs_mut()
-            .append_pair("sha", &info.sha)
-            .append_pair("repository_id", &info.repo_id.to_string());
-        let answer = http::get(url.as_str(), Some(&bearer))?;
-        if answer.status == 401 {
-            return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
-        }
-        if answer.status == 200
-            && answer.body.get("status").and_then(Value::as_str) == Some("approved")
-        {
-            continue;
-        }
-        let reason = answer
-            .body
-            .get("error")
-            .or_else(|| answer.body.get("status"))
-            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
-            .unwrap_or_else(|| format!("HTTP {}", answer.status));
-        let name = system
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|n| !n.is_empty())
-            .unwrap_or("unnamed System");
-        problems.push(format!("- {name}: {reason}"));
-    }
+    // One call for each System, all at once: the merge waits for the slowest,
+    // not for their sum.
+    let answers = std::thread::scope(|scope| {
+        let calls: Vec<_> = systems
+            .iter()
+            .map(|system| scope.spawn(|| validation(config, &bearer, info, system)))
+            .collect();
+        calls
+            .into_iter()
+            .map(|call| {
+                call.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
+    let problems: Vec<String> = answers.into_iter().flatten().collect();
     if problems.is_empty() {
         return Ok(None);
     }
@@ -74,6 +57,44 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
         info.number,
         problems.join("\n")
     )))
+}
+
+/// `None` when the System approved the commit, else its line of the block.
+fn validation(
+    config: &Config,
+    bearer: &str,
+    info: &PrInfo,
+    system: &Value,
+) -> Result<Option<String>> {
+    let sid = match &system["system_id"] {
+        Value::String(s) if !s.is_empty() => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return Err(CheckError::NoSystemId.into()),
+    };
+    let mut url = endpoint(&config.registry_url, &["systems", &sid, "pr-validations"])?;
+    url.query_pairs_mut()
+        .append_pair("sha", &info.sha)
+        .append_pair("repository_id", &info.repo_id.to_string());
+    let answer = http::get(url.as_str(), Some(bearer))?;
+    if answer.status == 401 {
+        return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
+    }
+    if answer.status == 200 && answer.body.get("status").and_then(Value::as_str) == Some("approved")
+    {
+        return Ok(None);
+    }
+    let reason = answer
+        .body
+        .get("error")
+        .or_else(|| answer.body.get("status"))
+        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+        .unwrap_or_else(|| format!("HTTP {}", answer.status));
+    let name = system
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+        .unwrap_or("unnamed System");
+    Ok(Some(format!("- {name}: {reason}")))
 }
 
 /// `base/api/v1/<segments>`, with each segment percent-encoded.

@@ -6,6 +6,7 @@ use super::Guard;
 use super::error::CheckError;
 use super::github::{self, PrInfo};
 use super::registry;
+use super::rest;
 use super::target;
 use crate::config::Config;
 use crate::store;
@@ -41,7 +42,11 @@ fn verify(
     seen: &mut Seen,
 ) -> anyhow::Result<Option<String>> {
     // Record the repository from -R first, so a later failure still knows it.
-    seen.repo = merge.repo.clone();
+    // In the form tracked.json uses, however -R spelled it.
+    seen.repo = merge
+        .repo
+        .as_deref()
+        .map(|repo| rest::slug(repo).unwrap_or_else(|_| repo.to_owned()));
     if merge.via == Via::GraphQl && merge.pr.is_none() {
         return Err(CheckError::UnknownGraphqlTarget.into());
     }

@@ -113,6 +113,8 @@ fn the_current_branch_resolves_by_the_branch_it_tracks() {
         assert!(done.success(), "{args:?}");
     };
     git(&["init", "-q", "-b", "local-name"]);
+    // Over any global setting of the machine that runs the test.
+    git(&["config", "push.default", "simple"]);
     git(&["remote", "add", "fork", "https://github.com/other/api.git"]);
     git(&["config", "branch.local-name.remote", "fork"]);
     git(&[
