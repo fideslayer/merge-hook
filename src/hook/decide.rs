@@ -44,7 +44,9 @@ fn verify(
     // `gh api repos/{owner}/{repo}/...` means the repository of the directory:
     // `-R {owner}/{repo}` would be taken literally.
     let mut merge = merge.clone();
-    if merge.repo.as_deref() == Some("{owner}/{repo}") {
+    // Not with GH_REPO, which fills the placeholder with another repository:
+    // the literal name then fails the lookup.
+    if merge.repo.as_deref() == Some("{owner}/{repo}") && !command.contains("GH_REPO") {
         merge.repo = None;
     }
     let merge = &merge;
