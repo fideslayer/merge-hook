@@ -122,11 +122,13 @@ pub fn get(gh: &dyn Gh, path: &str, dir: Option<&Path>) -> Result<Value> {
 }
 
 fn json(gh: &dyn Gh, args: &[&str], path: &str, dir: Option<&Path>) -> Result<Value> {
+    // gh fills the placeholder. A message must not show it.
+    let shown = path.replace("{owner}/{repo}", "<this repository>");
     let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
     let out = gh
         .run(&args, dir)
-        .map_err(|e| CheckError::Read(path.to_owned(), e))?;
-    serde_json::from_str(&out).map_err(|e| CheckError::BadJson(format!("gh api {path}"), e).into())
+        .map_err(|e| CheckError::Read(shown.clone(), e))?;
+    serde_json::from_str(&out).map_err(|e| CheckError::BadJson(format!("gh api {shown}"), e).into())
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<Output> {
