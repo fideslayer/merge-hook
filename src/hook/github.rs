@@ -45,6 +45,13 @@ impl Gh for Cli {
         let mut cmd = Command::new(&self.program);
         cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(dir) = dir {
+            // A missing directory makes spawn fail with NotFound, like a missing gh.
+            if !dir.is_dir() {
+                bail!(
+                    "cannot run gh: the directory {} does not exist.",
+                    dir.display()
+                );
+            }
             cmd.current_dir(dir);
         }
         let mut child = cmd.spawn().map_err(|err| {

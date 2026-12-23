@@ -77,8 +77,10 @@ The hook never prints a token. Each call has a timeout of 15 seconds.
 
 - Only Bash commands and MCP tools named `*merge_pull_request` are checked. Other
   MCP tools that merge a pull request are not seen.
-- An MCP merge without `owner`, `repo` or `pull_number` is unverified. It is
-  blocked only when the repository is tracked.
+- An MCP merge without `pull_number` is unverified. It is blocked only when its
+  repository is tracked.
+- An MCP merge without `owner` or `repo` cannot count as tracked. It is allowed
+  with a warning.
 - A command that hides `gh` (a variable, an alias, a script file) is not seen.
 - A GraphQL merge without a pull request number is unverified.
 - The approval covers the head commit seen at check time. A merge with

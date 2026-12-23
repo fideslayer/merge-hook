@@ -25,6 +25,25 @@ fn run_error(program: PathBuf) -> String {
 }
 
 #[test]
+fn missing_directory_is_not_blamed_on_gh() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = fake_gh(&dir, "exit 0");
+    let missing = dir.path().join("no-such-dir");
+    let cli = Cli { program: gh };
+    let message = cli
+        .run(&["pr".to_owned(), "view".to_owned()], Some(&missing))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        message,
+        format!(
+            "cannot run gh: the directory {} does not exist.",
+            missing.display()
+        )
+    );
+}
+
+#[test]
 fn missing_gh_says_install_it() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
