@@ -431,6 +431,7 @@ fn approved_head_is_allowed_when_match_head_commit_is_the_same() {
     assert_eq!(out, "");
 }
 
+#[cfg(unix)]
 #[test]
 fn tracked_file_is_private() {
     use std::os::unix::fs::PermissionsExt;
