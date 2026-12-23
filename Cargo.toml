@@ -7,7 +7,8 @@ description = "Local FidesLayer merge check: blocks an AI agent's pull request m
 license-file = "LICENSE"
 repository = "https://github.com/fideslayer/merge-hook"
 readme = "README.md"
-publish = false
+keywords = ["fideslayer", "merge", "ai-agent", "github"]
+categories = ["development-tools"]
 
 [dependencies]
 anyhow = "1"
