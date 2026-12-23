@@ -3,6 +3,7 @@
 use gh_pr_merge_hook::{Merge, Via};
 
 use super::Guard;
+use super::error::CheckError;
 use super::github::{self, PrInfo};
 use super::registry;
 use super::target;
@@ -42,10 +43,12 @@ fn verify(
     // Record the repository from -R first, so a later failure still knows it.
     seen.repo = merge.repo.clone();
     if merge.via == Via::GraphQl && merge.pr.is_none() {
-        anyhow::bail!("cannot tell which pull request the GraphQL merge targets");
+        return Err(
+            CheckError::UnknownTarget("which pull request the GraphQL merge targets").into(),
+        );
     }
     if merge.via == Via::Mcp && (merge.pr.is_none() || merge.repo.is_none()) {
-        anyhow::bail!("cannot tell which pull request the MCP merge targets");
+        return Err(CheckError::UnknownTarget("which pull request the MCP merge targets").into());
     }
     // An MCP call names its repository and pull request. The working directory does not apply.
     let dir = match merge.via {
@@ -53,7 +56,7 @@ fn verify(
         _ => target::merge_dir(cwd, command, merge.cd.as_deref()),
     };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
-        anyhow::bail!("cannot tell which directory the merge runs in");
+        return Err(CheckError::UnknownTarget("which directory the merge runs in").into());
     }
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());

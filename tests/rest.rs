@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use gh_pr_merge_hook::{Merge, detect};
-use merge_hook::hook::error::LookupError;
+use merge_hook::hook::error::CheckError;
 use merge_hook::hook::github::{self, Gh};
 use serde_json::json;
 
@@ -19,7 +19,7 @@ impl Gh for CloudGh {
         let line = args.join(" ");
         self.calls.lock().unwrap().push(line.clone());
         if args[0] == "pr" {
-            return Err(LookupError::GraphqlRefused.into());
+            return Err(CheckError::GraphqlRefused.into());
         }
         let pull = json!({
             "head": { "sha": "abc123" },
@@ -120,6 +120,11 @@ fn the_current_branch_resolves_by_the_branch_it_tracks() {
         "branch.local-name.merge",
         "refs/heads/upstream-name",
     ]);
+    let cut_from_it = cloud(1);
+    github::resolve(&cut_from_it, &merge(None, None), Some(dir.path())).unwrap();
+    let calls = cut_from_it.calls.lock().unwrap().join("\n");
+    assert!(calls.contains("head=other:local-name"), "{calls}");
+    git(&["config", "push.default", "upstream"]);
     let gh = cloud(1);
     github::resolve(&gh, &merge(None, None), Some(dir.path())).unwrap();
     let calls = gh.calls.lock().unwrap().join("\n");
