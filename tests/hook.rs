@@ -519,3 +519,21 @@ fn a_tracked_repository_named_by_host_or_url_still_blocks() {
         assert!(denied(&out), "{repo}: {out}");
     }
 }
+
+#[test]
+fn a_tracked_repository_named_only_by_the_url_blocks() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let command = "gh pr merge https://github.com/acme/api/pull/5";
+    let no_answer = gh_for_5();
+    assert!(denied(&answer(&home, &no_answer, command, "/work")));
+}
+
+#[test]
+fn the_placeholder_repository_is_looked_up_from_the_directory() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let command = "gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
+    let out = answer(&home, &gh_for_5(), command, "/work");
+    assert!(denied(&out), "{out}");
+}

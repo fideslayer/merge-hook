@@ -41,12 +41,26 @@ fn verify(
     command: &str,
     seen: &mut Seen,
 ) -> anyhow::Result<Option<String>> {
-    // Record the repository from -R first, so a later failure still knows it.
-    // In the form tracked.json uses, however -R spelled it.
-    seen.repo = merge
-        .repo
+    // `gh api repos/{owner}/{repo}/...` means the repository of the directory:
+    // `-R {owner}/{repo}` would be taken literally.
+    let mut merge = merge.clone();
+    if merge.repo.as_deref() == Some("{owner}/{repo}") {
+        merge.repo = None;
+    }
+    let merge = &merge;
+    // Record the repository the call names first, so a later failure still
+    // knows it, in the form tracked.json uses.
+    let in_url = merge
+        .pr
         .as_deref()
-        .map(|repo| rest::slug(repo).unwrap_or_else(|_| repo.to_owned()));
+        .and_then(|pr| github::PR_URL.captures(pr))
+        .map(|caps| caps[1].to_owned());
+    seen.repo = in_url.or_else(|| {
+        merge
+            .repo
+            .as_deref()
+            .map(|repo| rest::slug(repo).unwrap_or_else(|_| repo.to_owned()))
+    });
     if merge.via == Via::GraphQl && merge.pr.is_none() {
         return Err(CheckError::UnknownGraphqlTarget.into());
     }
