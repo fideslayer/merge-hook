@@ -2,7 +2,7 @@
 
 Stop an AI agent's PR merge until FidesLayer approves the commit. Source available.
 
-`merge-hook` is a Claude Code hook. Before the agent runs a Bash command or an
+`merge-hook` is the local merge check library for a Claude Code hook. Before the agent runs a Bash command or an
 MCP tool call, it checks whether the call merges a GitHub pull request. If it does, the hook
 asks FidesLayer whether every System of the repository approved that exact
 commit. If not, the merge is blocked and the agent gets the reason.
@@ -12,39 +12,24 @@ the agent's own hook. A command that hides `gh`, or an agent that edits its
 settings, is not stopped. Enforce rules that must hold with GitHub branch
 protection.
 
-## Install
+## Use
 
-1. Download the binary for your machine from the latest GitHub release:
-   `merge-hook-aarch64-apple-darwin` (Apple silicon),
-   `merge-hook-x86_64-apple-darwin` (Intel Mac) or
-   `merge-hook-x86_64-unknown-linux-gnu` (Linux).
-2. Make it executable and run the installer:
+This crate is a library. It has no binary. Users install the hook through
+[fideslayer/cli](https://github.com/fideslayer/cli), which owns the install,
+the sign-in and the binary. Do not add the hook by hand.
 
-   ```sh
-   chmod +x merge-hook-aarch64-apple-darwin
-   ./merge-hook-aarch64-apple-darwin install
-   ```
+The library exposes three items:
+
+- `TokenSource`: a trait with `token()`. It returns the FidesLayer access token,
+  or an `Err` text that says why there is no token. The text is shown to the user.
+- `Config`: `registry_url`, `state_dir` (holds `tracked.json`) and `sign_in_hint`
+  (shown when the registry refuses the sign-in).
+- `run(tokens, config) -> ExitCode`: reads one agent hook event from stdin and
+  writes the decision to stdout.
 
 The hook needs `gh` (the GitHub CLI) installed and signed in. It runs `gh` to
 find each pull request. If `gh` is missing, the hook says to install it. If
 `gh` is not signed in, the hook says to run `gh auth login`.
-
-`install` copies the binary to `~/.fideslayer/merge-hook`, adds one
-`PreToolUse` entry to Claude Code's `settings.json` for the matcher
-`Bash|mcp__.*merge_pull_request`, and
-then starts sign-in in the browser. Other settings and the file mode of
-`settings.json` are kept. A previous Python hook entry (`merge-hook.py`) is
-replaced.
-
-Other commands:
-
-- `merge-hook login` signs in again. Tokens are stored in
-  `~/.fideslayer/auth.json` with mode `0600`.
-- `merge-hook uninstall` removes only the hook entry. It keeps the binary and
-  the sign-in.
-
-Build from source with `cargo build --release`. The binary is
-`target/release/merge-hook`.
 
 ## What it blocks
 
@@ -66,12 +51,12 @@ For each merge, the hook:
 With no System, the merge is allowed. If two merges are in one command, both
 are checked.
 
-If FidesLayer cannot be reached, or the hook is signed out, or the directory is
+If FidesLayer cannot be reached, or the token source has no token, or the directory is
 unknown, the merge is blocked only when the repository was seen before with a
 System (`~/.fideslayer/tracked.json`). Otherwise the merge is allowed with a
 visible warning.
 
-The hook never prints a token. Each call has a timeout of 15 seconds.
+The library never prints a token. Each call has a timeout of 15 seconds.
 
 ## Known gaps
 
@@ -98,11 +83,6 @@ cargo test --all-targets
 ```
 
 The tests use fake HTTP servers and a fake `gh`. They make no network calls.
-
-## Release
-
-Push a tag `v*`. The release workflow builds the three binaries and attaches
-them, with SHA-256 checksums, to a GitHub release.
 
 ## License
 

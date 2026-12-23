@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use gh_pr_merge_hook::{HookResponse, handle};
 use serde_json::{Value, json};
 
+use crate::TokenSource;
 use crate::config::Config;
 use decide::Outcome;
 use github::Gh;
@@ -21,6 +22,7 @@ use github::Gh;
 pub struct Guard<'a> {
     pub config: &'a Config,
     pub gh: &'a dyn Gh,
+    pub tokens: &'a dyn TokenSource,
 }
 
 /// Read one hook event from `input`, check every merge in it, write the answer.

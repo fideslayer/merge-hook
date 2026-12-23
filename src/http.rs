@@ -1,4 +1,4 @@
-//! The HTTP calls to FidesLayer. Every call has a timeout.
+//! The HTTP GET to the registry. Every call has a timeout.
 
 use std::time::Duration;
 
@@ -14,16 +14,17 @@ pub struct Reply {
     pub body: Map<String, Value>,
 }
 
-fn agent() -> ureq::Agent {
+pub fn get(url: &str, bearer: Option<&str>) -> Result<Reply> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .http_status_as_error(false)
         .build();
-    ureq::Agent::new_with_config(config)
-}
-
-fn finish(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Reply> {
-    let mut response = response.context("cannot reach FidesLayer")?;
+    let agent = ureq::Agent::new_with_config(config);
+    let mut request = agent.get(url);
+    if let Some(token) = bearer {
+        request = request.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = request.call().context("cannot reach FidesLayer")?;
     let status = response.status().as_u16();
     let text = response
         .body_mut()
@@ -34,20 +35,4 @@ fn finish(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Re
         _ => Map::new(),
     };
     Ok(Reply { status, body })
-}
-
-pub fn get(url: &str, bearer: Option<&str>) -> Result<Reply> {
-    let mut request = agent().get(url);
-    if let Some(token) = bearer {
-        request = request.header("Authorization", &format!("Bearer {token}"));
-    }
-    finish(request.call())
-}
-
-pub fn post_json(url: &str, body: &Value) -> Result<Reply> {
-    finish(agent().post(url).send_json(body))
-}
-
-pub fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Reply> {
-    finish(agent().post(url).send_form(fields.iter().copied()))
 }

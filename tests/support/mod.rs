@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use merge_hook::config::Config;
 use merge_hook::hook::github::Gh;
+use merge_hook::{Config, TokenSource};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
@@ -93,33 +93,37 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<Req> {
     })
 }
 
-/// A throwaway state folder plus a Config pointing at `base` for both servers.
+/// A fixed token source: `Ok(token)` or `Err(why)`.
+pub struct Tokens(pub Result<String, String>);
+
+impl TokenSource for Tokens {
+    fn token(&self) -> Result<String, String> {
+        self.0.clone()
+    }
+}
+
+pub const HINT: &str = "run `test sign-in`";
+
+/// A throwaway state folder, a Config pointing at `base`, and a signed-in token source.
 pub struct Home {
     pub dir: tempfile::TempDir,
     pub config: Config,
+    pub tokens: Tokens,
 }
 
 pub fn home(base: &str) -> Home {
     let dir = tempfile::tempdir().expect("tempdir");
     let config = Config {
         state_dir: dir.path().join(".fideslayer"),
-        claude_dir: dir.path().join(".claude"),
-        mcp_url: base.to_owned(),
         registry_url: base.to_owned(),
+        sign_in_hint: HINT.to_owned(),
     };
-    Home { dir, config }
-}
-
-/// Write a valid, unexpired sign-in.
-pub fn sign_in(config: &Config, base: &str) {
-    let session = json!({
-        "client_id": "c",
-        "token_endpoint": format!("{base}/token"),
-        "access_token": "test-token",
-        "refresh_token": "r",
-        "expires_at": merge_hook::account::token::now() + 3600.0,
-    });
-    merge_hook::store::save_json(&config.auth_path(), &session, 0o600).unwrap();
+    let tokens = Tokens(Ok("test-token".to_owned()));
+    Home {
+        dir,
+        config,
+        tokens,
+    }
 }
 
 /// Fake `gh`. `pr view <key>` answers with the head commit set for that key
