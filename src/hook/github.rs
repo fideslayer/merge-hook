@@ -12,6 +12,7 @@ use gh_pr_merge_hook::Merge;
 use regex::Regex;
 use serde_json::Value;
 
+use super::error::LookupError;
 use super::rest;
 
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -22,7 +23,7 @@ const NOT_INSTALLED: &str =
 const NOT_SIGNED_IN: &str = "gh is not signed in. Run `gh auth login`.";
 /// The text of the refusal in a session that has no GraphQL API.
 const NO_GRAPHQL: &str = "GraphQL is not available";
-static PR_URL: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static PR_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)").expect("valid regex")
 });
 
@@ -85,6 +86,9 @@ impl Gh for Cli {
                 bail!(NOT_SIGNED_IN);
             }
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            if stderr.contains(NO_GRAPHQL) {
+                return Err(LookupError::GraphqlRefused.into());
+            }
             if !stderr.is_empty() {
                 bail!("{stderr}");
             }
@@ -121,7 +125,12 @@ pub fn resolve(gh: &dyn Gh, merge: &Merge, dir: Option<&Path>) -> Result<PrInfo>
     let info: Value = match gh.run(&view, dir) {
         Ok(out) => serde_json::from_str(&out).context("gh pr view gave bad JSON")?,
         // Cloud agent sessions refuse GraphQL, so ask the REST API instead.
-        Err(err) if err.to_string().contains(NO_GRAPHQL) => {
+        Err(err)
+            if matches!(
+                err.downcast_ref::<LookupError>(),
+                Some(LookupError::GraphqlRefused)
+            ) =>
+        {
             rest::view(gh, merge.pr.as_deref(), merge.repo.as_deref(), dir)?
         }
         Err(err) => return Err(err),
@@ -136,9 +145,7 @@ pub fn resolve(gh: &dyn Gh, merge: &Merge, dir: Option<&Path>) -> Result<PrInfo>
         .context("unexpected pull request URL")?;
     let repo = caps[1].to_owned();
     let number = caps[2].to_owned();
-    let repository: Value =
-        serde_json::from_str(&gh.run(&["api".to_owned(), format!("repos/{repo}")], dir)?)
-            .context("gh api gave bad JSON")?;
+    let repository = rest::get(gh, &format!("repos/{repo}"), dir)?;
     let repo_id = repository["id"]
         .as_u64()
         .context("repository has no numeric id")?;

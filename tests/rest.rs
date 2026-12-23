@@ -4,10 +4,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use gh_pr_merge_hook::{Merge, detect};
+use merge_hook::hook::error::LookupError;
 use merge_hook::hook::github::{self, Gh};
 use serde_json::json;
-
-const REFUSED: &str = "HTTP 403: GitHub GraphQL is not available from Claude Code sessions";
 
 /// `gh pr` is refused. `gh api` answers like GitHub's REST API.
 struct CloudGh {
@@ -20,7 +19,7 @@ impl Gh for CloudGh {
         let line = args.join(" ");
         self.calls.lock().unwrap().push(line.clone());
         if args[0] == "pr" {
-            anyhow::bail!(REFUSED);
+            return Err(LookupError::GraphqlRefused.into());
         }
         let pull = json!({
             "head": { "sha": "abc123" },
@@ -100,4 +99,36 @@ fn an_unclear_branch_is_an_error() {
         let gh = cloud(open);
         assert!(github::resolve(&gh, &merge(Some("feat/x"), None), None).is_err());
     }
+}
+
+#[test]
+fn the_current_branch_resolves_by_the_branch_it_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(done.success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "local-name"]);
+    git(&["remote", "add", "fork", "https://github.com/other/api.git"]);
+    git(&["config", "branch.local-name.remote", "fork"]);
+    git(&[
+        "config",
+        "branch.local-name.merge",
+        "refs/heads/upstream-name",
+    ]);
+    let gh = cloud(1);
+    github::resolve(&gh, &merge(None, None), Some(dir.path())).unwrap();
+    let calls = gh.calls.lock().unwrap().join("\n");
+    assert!(calls.contains("head=other:upstream-name"), "{calls}");
+}
+
+#[test]
+fn another_host_is_not_checked_as_github() {
+    let gh = cloud(1);
+    let other = merge(Some("7"), Some("ghe.example.com/acme/api"));
+    assert!(github::resolve(&gh, &other, None).is_err());
 }

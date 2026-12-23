@@ -19,8 +19,8 @@ pub fn get(url: &str, bearer: Option<&str>) -> Result<Reply> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .http_status_as_error(false)
-        // The system's certificates, and SSL_CERT_FILE: a cloud session's
-        // proxy signs with its own authority.
+        // The system's certificates: a cloud session's proxy signs with its
+        // own authority. SSL_CERT_FILE or SSL_CERT_DIR replaces them.
         .tls_config(
             TlsConfig::builder()
                 .root_certs(RootCerts::PlatformVerifier)

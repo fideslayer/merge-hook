@@ -3,10 +3,11 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
-use super::github::Gh;
+use super::error::LookupError;
+use super::github::{Gh, PR_URL};
 
 /// Return the pull request as `gh pr view --json headRefOid,url` would.
 /// `pr` is a number, a URL, a branch, `owner:branch`, or `None` for the
@@ -18,17 +19,23 @@ pub fn view(
     repo: Option<&str>,
     dir: Option<&Path>,
 ) -> Result<Value> {
-    let repo = repo.map_or_else(|| "{owner}/{repo}".to_owned(), slug);
+    let repo = match repo {
+        Some(repo) => slug(repo)?,
+        None => "{owner}/{repo}".to_owned(),
+    };
     let pull = match pr {
         Some(pr) if pr.contains("://") => {
-            let (repo, number) = from_url(pr)?;
-            get(gh, &format!("repos/{repo}/pulls/{number}"), dir)?
+            let caps = PR_URL
+                .captures(pr)
+                .ok_or_else(|| LookupError::BadUrl(pr.to_owned()))?;
+            get(gh, &format!("repos/{}/pulls/{}", &caps[1], &caps[2]), dir)?
         }
         Some(pr) if is_number(pr) => {
             let number = pr.trim_start_matches('#');
             get(gh, &format!("repos/{repo}/pulls/{number}"), dir)?
         }
-        branch => by_branch(gh, &repo, branch, dir)?,
+        Some(branch) => by_head(gh, &repo, None, branch, dir)?,
+        None => by_current_branch(gh, &repo, dir)?,
     };
     let sha = pull["head"]["sha"]
         .as_str()
@@ -39,84 +46,104 @@ pub fn view(
     Ok(serde_json::json!({ "headRefOid": sha, "url": url }))
 }
 
-fn by_branch(gh: &dyn Gh, repo: &str, branch: Option<&str>, dir: Option<&Path>) -> Result<Value> {
-    let branch = match branch {
-        Some(branch) => branch.to_owned(),
-        None => current_branch(dir)?,
-    };
+/// The pull request `gh pr view` shows with no argument: the one the branch
+/// tracks, which can differ from the local name and can be in a fork.
+fn by_current_branch(gh: &dyn Gh, repo: &str, dir: Option<&Path>) -> Result<Value> {
+    let dir_path = dir.ok_or_else(|| LookupError::NoBranch("no directory".to_owned()))?;
+    let branch = git(dir_path, &["symbolic-ref", "--short", "HEAD"])?;
+    let config = |key: String| git(dir_path, &["config", "--get", &key]).ok();
+    let merge = config(format!("branch.{branch}.merge"));
+    if let Some(number) = merge
+        .as_deref()
+        .and_then(|m| m.strip_prefix("refs/pull/"))
+        .and_then(|m| m.strip_suffix("/head"))
+    {
+        return get(gh, &format!("repos/{repo}/pulls/{number}"), dir);
+    }
+    let name = merge
+        .as_deref()
+        .and_then(|m| m.strip_prefix("refs/heads/"))
+        .unwrap_or(&branch);
+    let owner = config(format!("branch.{branch}.pushRemote"))
+        .or_else(|| config("remote.pushDefault".to_owned()))
+        .or_else(|| config(format!("branch.{branch}.remote")))
+        .and_then(|remote| git(dir_path, &["remote", "get-url", &remote]).ok())
+        .and_then(|url| owner_of(&url));
+    by_head(gh, repo, owner.as_deref(), name, dir)
+}
+
+/// The one open pull request whose head is `branch` or `owner:branch`.
+fn by_head(
+    gh: &dyn Gh,
+    repo: &str,
+    owner: Option<&str>,
+    branch: &str,
+    dir: Option<&Path>,
+) -> Result<Value> {
     let full_name = get(gh, &format!("repos/{repo}"), dir)?["full_name"]
         .as_str()
         .context("the repository has no full name")?
         .to_owned();
+    let base_owner = full_name.split('/').next().unwrap_or_default();
     let head = if branch.contains(':') {
-        branch.clone()
+        branch.to_owned()
     } else {
-        let owner = full_name.split('/').next().unwrap_or_default();
-        format!("{owner}:{branch}")
+        format!("{}:{branch}", owner.unwrap_or(base_owner))
     };
-    let args = [
-        "api",
-        "-X",
-        "GET",
-        &format!("repos/{full_name}/pulls"),
-        "-f",
-        &format!("head={head}"),
-        "-f",
-        "state=open",
-    ]
-    .map(str::to_owned);
-    let list: Value = serde_json::from_str(&gh.run(&args, dir)?).context("gh api gave bad JSON")?;
+    let path = format!("repos/{full_name}/pulls");
+    let filter = format!("head={head}");
+    let args = ["api", "-X", "GET", &path, "-f", &filter, "-f", "state=open"];
+    let list = json(gh, &args, &path, dir)?;
     match list.as_array().map(Vec::as_slice) {
         Some([pull]) => Ok(pull.clone()),
-        Some([]) => bail!("no open pull request for branch {branch}"),
-        Some(_) => bail!("branch {branch} has more than one open pull request"),
-        None => bail!("gh api gave no list of pull requests"),
+        Some([]) => Err(LookupError::NoOpenPr(head).into()),
+        _ => Err(LookupError::ManyOpenPrs(head).into()),
     }
 }
 
-fn get(gh: &dyn Gh, path: &str, dir: Option<&Path>) -> Result<Value> {
-    let args = ["api".to_owned(), path.to_owned()];
-    serde_json::from_str(&gh.run(&args, dir)?).context("gh api gave bad JSON")
+/// `gh api <path>`, read as JSON.
+pub fn get(gh: &dyn Gh, path: &str, dir: Option<&Path>) -> Result<Value> {
+    json(gh, &["api", path], path, dir)
 }
 
-/// The checked-out branch. `gh pr view` with no argument uses the same one.
-fn current_branch(dir: Option<&Path>) -> Result<String> {
-    let dir = dir.context("cannot tell which directory the merge runs in")?;
+fn json(gh: &dyn Gh, args: &[&str], path: &str, dir: Option<&Path>) -> Result<Value> {
+    let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
+    let out = gh
+        .run(&args, dir)
+        .with_context(|| format!("cannot read {path}"))?;
+    serde_json::from_str(&out).with_context(|| format!("gh api {path} gave bad JSON"))
+}
+
+/// One line of `git` output, with git's own words when it fails.
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let output = std::process::Command::new("git")
-        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .args(args)
         .current_dir(dir)
         .output()
-        .context("cannot run git")?;
-    let branch = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() || branch.is_empty() {
-        bail!("cannot tell the current branch");
+        .map_err(|e| LookupError::NoBranch(format!("cannot run git: {e}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let cause = format!("git {} failed, {}: {stderr}", args[0], output.status);
+        return Err(LookupError::NoBranch(cause).into());
     }
-    Ok(branch)
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// `owner/name` from any `-R` form: `owner/name`, `host/owner/name` or a URL.
-fn slug(repo: &str) -> String {
-    let mut parts: Vec<&str> = repo
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .rsplit('/')
-        .take(2)
-        .collect();
-    parts.reverse();
-    parts.join("/")
+/// The owner in a remote URL: the part before the repository name.
+fn owner_of(url: &str) -> Option<String> {
+    let path = url.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = path.rsplit(['/', ':']);
+    parts.next()?;
+    parts.next().filter(|o| !o.is_empty()).map(str::to_owned)
 }
 
-fn from_url(url: &str) -> Result<(String, String)> {
-    let parsed = url::Url::parse(url).context("bad pull request URL")?;
-    let parts: Vec<&str> = parsed
-        .path_segments()
-        .context("bad pull request URL")?
-        .collect();
-    match parts.as_slice() {
-        [owner, name, "pull", number, ..] if is_number(number) => {
-            Ok((format!("{owner}/{name}"), (*number).to_owned()))
-        }
-        _ => bail!("unexpected pull request URL"),
+/// `owner/name` from a `-R` value: `owner/name`, `github.com/owner/name` or its URL.
+fn slug(repo: &str) -> Result<String> {
+    let trimmed = repo.trim_end_matches('/').trim_end_matches(".git");
+    let rest = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
+    match rest.split('/').collect::<Vec<_>>().as_slice() {
+        [owner, name] | ["github.com", owner, name] => Ok(format!("{owner}/{name}")),
+        _ => Err(LookupError::OtherHost(repo.to_owned()).into()),
     }
 }
 

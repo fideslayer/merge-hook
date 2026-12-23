@@ -28,7 +28,7 @@ pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> 
     match verify(guard, merge, cwd, command, &mut seen) {
         Ok(None) => Outcome::Allow,
         Ok(Some(message)) => Outcome::Block(message),
-        Err(err) => unverified(guard.config, &seen, &err.to_string()),
+        Err(err) => unverified(guard.config, &seen, &format!("{err:#}")),
     }
 }
 
