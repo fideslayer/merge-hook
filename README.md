@@ -2,8 +2,8 @@
 
 Stop an AI agent's PR merge until FidesLayer approves the commit. Source available.
 
-`merge-hook` is a Claude Code hook. Before the agent runs a Bash command, it
-checks whether the command merges a GitHub pull request. If it does, the hook
+`merge-hook` is a Claude Code hook. Before the agent runs a Bash command or an
+MCP tool call, it checks whether the call merges a GitHub pull request. If it does, the hook
 asks FidesLayer whether every System of the repository approved that exact
 commit. If not, the merge is blocked and the agent gets the reason.
 
@@ -25,8 +25,13 @@ protection.
    ./merge-hook-aarch64-apple-darwin install
    ```
 
+The hook needs `gh` (the GitHub CLI) installed and signed in. It runs `gh` to
+find each pull request. If `gh` is missing, the hook says to install it. If
+`gh` is not signed in, the hook says to run `gh auth login`.
+
 `install` copies the binary to `~/.fideslayer/merge-hook`, adds one
-`PreToolUse` entry for the `Bash` tool to Claude Code's `settings.json`, and
+`PreToolUse` entry to Claude Code's `settings.json` for the matcher
+`Bash|mcp__.*merge_pull_request`, and
 then starts sign-in in the browser. Other settings and the file mode of
 `settings.json` are kept. A previous Python hook entry (`merge-hook.py`) is
 replaced.
@@ -45,8 +50,10 @@ Build from source with `cargo build --release`. The binary is
 
 A merge is any `gh pr merge` call, or a `gh api` call to the merge endpoint or
 a GraphQL `mergePullRequest` or `enablePullRequestAutoMerge`, including inside
-chains, pipes and `bash -c`. The merge detection comes from
-[gh-pr-merge-hook](https://github.com/fideslayer/gh-pr-merge-hook).
+chains, pipes and `bash -c`. An MCP tool call is a merge when its tool name
+ends in `merge_pull_request`; its `owner`, `repo` and `pull_number` arguments
+name the pull request. The merge detection comes from
+[gh-pr-merge-hook](https://github.com/fideslayer/gh-pr-merge-hook) v0.2.0.
 
 For each merge, the hook:
 
@@ -68,8 +75,12 @@ The hook never prints a token. Each call has a timeout of 15 seconds.
 
 ## Known gaps
 
-- Only Bash commands are checked. An MCP tool that merges a pull request is not
-  seen.
+- Only Bash commands and MCP tools named `*merge_pull_request` are checked. Other
+  MCP tools that merge a pull request are not seen.
+- An MCP merge without `pull_number` is unverified. It is blocked only when its
+  repository is tracked.
+- An MCP merge without `owner` or `repo` cannot count as tracked. It is allowed
+  with a warning.
 - A command that hides `gh` (a variable, an alias, a script file) is not seen.
 - A GraphQL merge without a pull request number is unverified.
 - The approval covers the head commit seen at check time. A merge with

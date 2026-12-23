@@ -1,0 +1,70 @@
+//! The real `gh` runner. A missing or signed-out `gh` gives a message that
+//! names the problem and the command to run. No token is printed.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use merge_hook::hook::github::{Cli, Gh};
+
+/// A `gh` stand-in: a shell script with `body` as its commands.
+fn fake_gh(dir: &tempfile::TempDir, body: &str) -> PathBuf {
+    let path = dir.path().join("gh");
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+fn run_error(program: PathBuf) -> String {
+    let cli = Cli { program };
+    cli.run(&["pr".to_owned(), "view".to_owned()], None)
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn missing_directory_is_not_blamed_on_gh() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = fake_gh(&dir, "exit 0");
+    let missing = dir.path().join("no-such-dir");
+    let cli = Cli { program: gh };
+    let message = cli
+        .run(&["pr".to_owned(), "view".to_owned()], Some(&missing))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        message,
+        format!(
+            "cannot run gh: the directory {} does not exist.",
+            missing.display()
+        )
+    );
+}
+
+#[test]
+fn missing_gh_says_install_it() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        run_error(dir.path().join("no-such-gh")),
+        "gh is not installed. Install the GitHub CLI (gh), then run `gh auth login`."
+    );
+}
+
+#[test]
+fn signed_out_gh_says_run_auth_login() {
+    let dir = tempfile::tempdir().unwrap();
+    // Exit code 4 is gh's "authentication required". The token in stderr must not show.
+    let gh = fake_gh(&dir, "echo 'token ghp_SECRET' >&2\nexit 4");
+    let message = run_error(gh);
+    assert_eq!(message, "gh is not signed in. Run `gh auth login`.");
+    assert!(!message.contains("ghp_"));
+}
+
+#[test]
+fn other_failure_without_stderr_gives_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = fake_gh(&dir, "exit 1");
+    assert_eq!(run_error(gh), "gh failed with exit code 1.");
+}

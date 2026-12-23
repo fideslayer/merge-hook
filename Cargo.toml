@@ -1,6 +1,6 @@
 [package]
 name = "merge-hook"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Blocks an AI coding agent's GitHub pull request merge until FidesLayer approves the commit"
@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 base64 = "0.23"
-gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", tag = "v0.1.0" }
+gh-pr-merge-hook = { git = "https://github.com/fideslayer/gh-pr-merge-hook", tag = "v0.2.0" }
 getrandom = "0.3"
 polyhook = "0.2.1"
 regex = "1"

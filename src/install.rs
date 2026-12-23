@@ -13,8 +13,10 @@ use crate::store;
 
 /// Marks a hook command as ours. Also matches the old Python hook path.
 const MARK: &str = "fideslayer/merge-hook";
+/// Bash commands, and MCP tools that merge a pull request.
+const MATCHER: &str = "Bash|mcp__.*merge_pull_request";
 
-/// Copy `exe` into place and add one `PreToolUse` entry for it.
+/// Copy `exe` into place and add one `PreToolUse` entry for it, replacing any older entry of ours.
 /// Returns the settings file that changed.
 pub fn install(config: &Config, exe: &Path) -> Result<PathBuf> {
     let dst = config.binary_path();
@@ -30,7 +32,7 @@ pub fn install(config: &Config, exe: &Path) -> Result<PathBuf> {
     let path = config.settings_path();
     let mut settings = store::read_settings(&path)?;
     let entry = json!({
-        "matcher": "Bash",
+        "matcher": MATCHER,
         "hooks": [{ "type": "command", "command": format!("\"{}\" hook", dst.display()) }],
     });
     let mut pre = pre_tool_use(&settings)?;

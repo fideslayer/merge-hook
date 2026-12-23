@@ -56,6 +56,18 @@ fn answer(home: &Home, gh: &FakeGh, command: &str, cwd: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// Run the hook on one MCP merge call and return what it printed.
+fn answer_mcp(home: &Home, gh: &FakeGh, input: Value) -> String {
+    let guard = Guard {
+        config: &home.config,
+        gh,
+    };
+    let event = mcp_event("mcp__github__merge_pull_request", input, "/work");
+    let mut out = Vec::new();
+    let _ = hook::run(event.as_bytes(), &mut out, &guard);
+    String::from_utf8(out).unwrap()
+}
+
 fn denied(out: &str) -> bool {
     let value: Value = serde_json::from_str(out).expect("hook output is JSON");
     value["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -486,4 +498,65 @@ fn tracked_file_is_private() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600);
+}
+
+// --- MCP merges ---
+
+#[test]
+fn mcp_merge_of_unapproved_system_blocks() {
+    let fake = registry(approved_system(), &[]);
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let input = json!({ "owner": "acme", "repo": "api", "pull_number": 5 });
+    let out = answer_mcp(&home, &gh_for_5(), input);
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("no_run"), "{out}");
+}
+
+#[test]
+fn mcp_merge_is_checked_against_its_own_pull_request() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    let home = home(&fake.url);
+    sign_in(&home.config, &fake.url);
+    let gh = gh_for_5();
+    let input = json!({ "owner": "acme", "repo": "api", "pull_number": 5 });
+    assert_eq!(answer_mcp(&home, &gh, input), "");
+    let views = gh.view_calls();
+    assert_eq!(views.len(), 1);
+    assert!(
+        views[0].0.contains(&"acme/api".to_owned()),
+        "{:?}",
+        views[0]
+    );
+    assert!(views[0].0.contains(&"5".to_owned()), "{:?}", views[0]);
+    assert_eq!(
+        views[0].1, None,
+        "an MCP merge does not use the working directory"
+    );
+}
+
+#[test]
+fn mcp_merge_without_pull_number_on_tracked_repository_blocks() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let gh = FakeGh::new(&[], 42);
+    let input = json!({ "owner": "acme", "repo": "api" });
+    assert!(denied(&answer_mcp(&home, &gh, input)));
+    assert_eq!(gh.call_count(), 0);
+}
+
+#[test]
+fn mcp_merge_without_pull_number_untracked_allows_with_warning() {
+    let home = home(BAD_BASE);
+    sign_in(&home.config, BAD_BASE);
+    let gh = FakeGh::new(&[], 42);
+    let input = json!({ "owner": "acme", "repo": "api" });
+    let out = answer_mcp(&home, &gh, input);
+    assert!(!denied(&out));
+    assert!(warning(&out).contains("could not check"), "{out}");
+    assert_eq!(gh.call_count(), 0);
 }

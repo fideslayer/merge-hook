@@ -196,6 +196,18 @@ pub fn bash_event(command: &str, cwd: &str) -> String {
     .to_string()
 }
 
+/// Build the PreToolUse event JSON for an MCP tool call.
+pub fn mcp_event(tool: &str, input: Value, cwd: &str) -> String {
+    json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": input,
+        "cwd": cwd,
+        "session_id": "s1",
+    })
+    .to_string()
+}
+
 pub fn routes(map: HashMap<String, (u16, Value)>) -> Handler {
     Arc::new(move |req: &Req| {
         let key = format!("{} {}", req.method, req.path);
