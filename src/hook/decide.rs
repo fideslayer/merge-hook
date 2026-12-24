@@ -23,6 +23,8 @@ pub enum Outcome {
 struct Seen {
     repo: Option<String>,
     repo_id: Option<u64>,
+    /// The directory's remotes, when the call names no repository.
+    remotes: Vec<String>,
 }
 
 pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> Outcome {
@@ -44,6 +46,19 @@ fn verify(
     // `gh api repos/{owner}/{repo}/...` means the repository of the directory:
     // `-R {owner}/{repo}` would be taken literally.
     let mut merge = merge.clone();
+    // A call that names no repository still runs in one: keep its remotes, so
+    // a failed lookup can tell that it is tracked.
+    let named = merge.repo.as_deref().is_some_and(|r| r != "{owner}/{repo}")
+        || merge
+            .pr
+            .as_deref()
+            .is_some_and(|pr| github::PR_URL.is_match(pr));
+    if !named
+        && merge.via != Via::Mcp
+        && let Some(dir) = target::merge_dir(cwd, command, merge.cd.as_deref())
+    {
+        seen.remotes = rest::remote_slugs(&dir);
+    }
     if merge.repo.as_deref() == Some("{owner}/{repo}") {
         // GH_REPO fills the placeholder with a repository the hook cannot read,
         // and a lookup would fill it from the directory instead.
@@ -114,11 +129,12 @@ fn pinned_head(args: &[String]) -> Option<String> {
 /// Block when the repository is tracked. Otherwise allow with a visible warning.
 fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     let tracked = store::tracked(config);
+    // GitHub names ignore letter case.
     let by_name = seen
         .repo
-        .as_ref()
-        // GitHub names ignore letter case.
-        .is_some_and(|repo| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo)));
+        .iter()
+        .chain(&seen.remotes)
+        .any(|repo| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo)));
     let by_id = seen
         .repo_id
         .is_some_and(|id| tracked.values().any(|v| v.as_u64() == Some(id)));

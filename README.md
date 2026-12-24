@@ -57,7 +57,8 @@ are checked.
 
 If FidesLayer cannot be reached, or the token source has no token, or the directory is
 unknown, the merge is blocked only when the repository was seen before with a
-System (`~/.fideslayer/tracked.json`). Otherwise the merge is allowed with a
+System (`~/.fideslayer/tracked.json`). When the command names no repository,
+the GitHub remotes of its directory count as that repository. Otherwise the merge is allowed with a
 visible warning.
 
 The library never prints a token. Each call has a timeout of 15 seconds.

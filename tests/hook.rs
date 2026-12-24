@@ -548,3 +548,27 @@ fn the_placeholder_with_gh_repo_looks_nothing_up() {
     assert!(warning(&out).contains("GH_REPO"), "{out}");
     assert_eq!(gh.call_count(), 0);
 }
+
+#[test]
+fn unresolved_merge_without_repo_blocks_when_a_directory_remote_is_tracked() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["remote", "add", "origin", "git@github.com:Acme/API.git"],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let cwd = repo.path().to_str().unwrap();
+    let gh = FakeGh::new(&[], 42);
+    assert!(denied(&answer(&home, &gh, "gh pr merge 5", cwd)));
+    // A call that names another repository is not judged by the directory.
+    let out = answer(&home, &gh, "gh pr merge 5 -R other/repo", cwd);
+    assert!(!denied(&out), "{out}");
+}

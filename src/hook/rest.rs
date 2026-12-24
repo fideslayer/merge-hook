@@ -174,6 +174,15 @@ fn owner_of(url: &str) -> Option<String> {
     parts.next().filter(|o| !o.is_empty()).map(str::to_owned)
 }
 
+/// `owner/name` of each github.com remote of `dir`. Empty when `git` fails: the
+/// merge is already unverified then, and nothing more is known.
+pub(super) fn remote_slugs(dir: &Path) -> Vec<String> {
+    let list = git(dir, &["remote", "-v"]).unwrap_or_default();
+    list.lines()
+        .filter_map(|line| slug(line.split_whitespace().nth(1)?).ok())
+        .collect()
+}
+
 /// `owner/name` from a `-R` value: `owner/name`, `github.com/owner/name` or its URL.
 pub(super) fn slug(repo: &str) -> Result<String> {
     let trimmed = repo.trim_end_matches('/').trim_end_matches(".git");
