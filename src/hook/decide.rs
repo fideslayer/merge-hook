@@ -25,6 +25,8 @@ struct Seen {
     repo_id: Option<u64>,
     /// The directory's remotes, when the call names no repository.
     remotes: Vec<String>,
+    /// Why those remotes could not be read.
+    remote_error: Option<String>,
 }
 
 pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> Outcome {
@@ -48,16 +50,17 @@ fn verify(
     let mut merge = merge.clone();
     // A call that names no repository still runs in one: keep its remotes, so
     // a failed lookup can tell that it is tracked.
+    // A URL names its repository, also one of another host.
     let named = merge.repo.as_deref().is_some_and(|r| r != "{owner}/{repo}")
-        || merge
-            .pr
-            .as_deref()
-            .is_some_and(|pr| github::PR_URL.is_match(pr));
+        || merge.pr.as_deref().is_some_and(|pr| pr.contains("://"));
     if !named
         && merge.via != Via::Mcp
         && let Some(dir) = target::merge_dir(cwd, command, merge.cd.as_deref())
     {
-        seen.remotes = rest::remote_slugs(&dir);
+        match rest::remote_slugs(&dir) {
+            Ok(remotes) => seen.remotes = remotes,
+            Err(err) => seen.remote_error = Some(format!("{err:#}")),
+        }
     }
     if merge.repo.as_deref() == Some("{owner}/{repo}") {
         // GH_REPO fills the placeholder with a repository the hook cannot read,
@@ -98,6 +101,9 @@ fn verify(
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());
     seen.repo_id = Some(info.repo_id);
+    // The repository is known now, so the directory no longer speaks for it.
+    seen.remotes.clear();
+    seen.remote_error = None;
     let verdict = registry::check(guard.config, guard.tokens, &info)?;
     if verdict.is_none()
         && let Some(pinned) = pinned_head(&merge.args)
@@ -130,17 +136,27 @@ fn pinned_head(args: &[String]) -> Option<String> {
 fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     let tracked = store::tracked(config);
     // GitHub names ignore letter case.
-    let by_name = seen
-        .repo
-        .iter()
-        .chain(&seen.remotes)
-        .any(|repo| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo)));
+    let is_tracked = |repo: &String| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo));
+    let by_name = seen.repo.as_ref().is_some_and(is_tracked);
     let by_id = seen
         .repo_id
         .is_some_and(|id| tracked.values().any(|v| v.as_u64() == Some(id)));
-    if by_name || by_id {
+    let why = match &seen.remote_error {
+        Some(err) => format!("{why}. The remotes of the directory were not read: {err}"),
+        None => why.to_owned(),
+    };
+    let subject = if by_name || by_id {
+        Some("This repository is tracked.".to_owned())
+    } else {
+        seen.remotes.iter().find(|r| is_tracked(r)).map(|remote| {
+            format!(
+                "{remote}, a remote of this directory, is tracked. If the merge is for another repository, name it with -R owner/repo."
+            )
+        })
+    };
+    if let Some(subject) = subject {
         Outcome::Block(format!(
-            "FidesLayer merge hook blocked this merge: {why}.\nThis repository is tracked. Fix the cause, then retry.\n"
+            "FidesLayer merge hook blocked this merge: {why}.\n{subject} Fix the cause, then retry.\n"
         ))
     } else {
         Outcome::Warn(format!(

@@ -553,22 +553,32 @@ fn the_placeholder_with_gh_repo_looks_nothing_up() {
 fn unresolved_merge_without_repo_blocks_when_a_directory_remote_is_tracked() {
     let home = home(BAD_BASE);
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
-    let repo = tempfile::tempdir().unwrap();
-    for args in [
-        &["init", "-q"][..],
-        &["remote", "add", "origin", "git@github.com:Acme/API.git"],
-    ] {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(repo.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-    let cwd = repo.path().to_str().unwrap();
     let gh = FakeGh::new(&[], 42);
-    assert!(denied(&answer(&home, &gh, "gh pr merge 5", cwd)));
-    // A call that names another repository is not judged by the directory.
-    let out = answer(&home, &gh, "gh pr merge 5 -R other/repo", cwd);
-    assert!(!denied(&out), "{out}");
+    for url in [
+        "git@github.com:Acme/API.git",
+        "https://x-access-token:secret@github.com/acme/api.git",
+        "ssh://git@github.com:22/acme/api.git",
+    ] {
+        let repo = tempfile::tempdir().unwrap();
+        for args in [&["init", "-q"][..], &["remote", "add", "upstream", url]] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let cwd = repo.path().to_str().unwrap();
+        let out = answer(&home, &gh, "gh pr merge 5", cwd);
+        assert!(denied(&out), "{url}: {out}");
+        assert!(!out.contains("secret"), "{out}");
+        // A call that names another repository is not judged by the directory.
+        for command in [
+            "gh pr merge 5 -R other/repo",
+            "gh pr merge https://ghe.example.com/other/repo/pull/5",
+        ] {
+            let out = answer(&home, &gh, command, cwd);
+            assert!(!denied(&out), "{command}: {out}");
+        }
+    }
 }

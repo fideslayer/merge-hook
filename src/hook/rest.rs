@@ -174,13 +174,25 @@ fn owner_of(url: &str) -> Option<String> {
     parts.next().filter(|o| !o.is_empty()).map(str::to_owned)
 }
 
-/// `owner/name` of each github.com remote of `dir`. Empty when `git` fails: the
-/// merge is already unverified then, and nothing more is known.
-pub(super) fn remote_slugs(dir: &Path) -> Vec<String> {
-    let list = git(dir, &["remote", "-v"]).unwrap_or_default();
-    list.lines()
-        .filter_map(|line| slug(line.split_whitespace().nth(1)?).ok())
-        .collect()
+/// `owner/name` of each github.com remote of `dir`. A remote on another host is
+/// not one of them.
+pub(super) fn remote_slugs(dir: &Path) -> Result<Vec<String>> {
+    Ok(git(dir, &["remote", "-v"])?
+        .lines()
+        .filter_map(|line| slug(&bare_remote(line.split_whitespace().nth(1)?)).ok())
+        .collect())
+}
+
+/// A remote URL without its user, token and port, in a form `slug` reads.
+fn bare_remote(url: &str) -> String {
+    let Some((_, rest)) = url.split_once("://") else {
+        // The scp form, `user@host:owner/name`.
+        return url.split_once('@').map_or(url, |(_, rest)| rest).to_owned();
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.split(':').next().unwrap_or(host);
+    format!("{host}/{path}")
 }
 
 /// `owner/name` from a `-R` value: `owner/name`, `github.com/owner/name` or its URL.
