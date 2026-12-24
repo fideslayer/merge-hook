@@ -24,8 +24,8 @@ struct Seen {
     repo: Option<String>,
     repo_id: Option<u64>,
     /// The directory's remotes, when the call names no repository.
-    remotes: Vec<String>,
-    /// Why those remotes could not be read.
+    remotes: rest::Remotes,
+    /// Why those remotes could not be listed.
     remote_error: Option<String>,
 }
 
@@ -102,7 +102,7 @@ fn verify(
     seen.repo = Some(info.repo.clone());
     seen.repo_id = Some(info.repo_id);
     // The repository is known now, so the directory no longer speaks for it.
-    seen.remotes.clear();
+    seen.remotes = rest::Remotes::default();
     seen.remote_error = None;
     let verdict = registry::check(guard.config, guard.tokens, &info)?;
     if verdict.is_none()
@@ -145,10 +145,16 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
         Some(err) => format!("{why}. The remotes of the directory were not read: {err}"),
         None => why.to_owned(),
     };
+    let why = if seen.remotes.unread.is_empty() {
+        why
+    } else {
+        let unread = seen.remotes.unread.join(", ");
+        format!("{why}. These remotes of the directory were not read: {unread}")
+    };
     let subject = if by_name || by_id {
         Some("This repository is tracked.".to_owned())
     } else {
-        seen.remotes.iter().find(|r| is_tracked(r)).map(|remote| {
+        seen.remotes.slugs.iter().find(|r| is_tracked(r)).map(|remote| {
             format!(
                 "{remote}, a remote of this directory, is tracked. If the merge is for another repository, name it with -R owner/repo."
             )

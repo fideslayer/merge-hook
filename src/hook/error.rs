@@ -56,6 +56,8 @@ pub enum CheckError {
     OtherHost(String),
     /// The pull request of the current branch cannot be told.
     NoBranch(String),
+    /// The remotes of the directory cannot be listed.
+    Remotes(String),
     NoOpenPr(String),
     ManyOpenPrs(String),
 }
@@ -118,6 +120,7 @@ impl fmt::Display for CheckError {
                 f,
                 "cannot tell the pull request of the current branch: {cause}. {NAME_IT}"
             ),
+            Self::Remotes(cause) => write!(f, "{cause}"),
             Self::NoOpenPr(head) => write!(f, "no open pull request for {head}. {NAME_IT}"),
             Self::ManyOpenPrs(head) => {
                 write!(f, "{head} has more than one open pull request. {NAME_IT}")
