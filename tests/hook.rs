@@ -548,3 +548,98 @@ fn the_placeholder_with_gh_repo_looks_nothing_up() {
     assert!(warning(&out).contains("GH_REPO"), "{out}");
     assert_eq!(gh.call_count(), 0);
 }
+
+#[test]
+fn unresolved_merge_without_repo_blocks_when_a_directory_remote_is_tracked() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let gh = FakeGh::new(&[], 42);
+    for url in [
+        "git@github.com:Acme/API.git",
+        "https://x-access-token:secret@github.com/acme/api.git",
+        "ssh://git@github.com:22/acme/api.git",
+    ] {
+        let repo = tempfile::tempdir().unwrap();
+        for args in [&["init", "-q"][..], &["remote", "add", "upstream", url]] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let cwd = repo.path().to_str().unwrap();
+        let out = answer(&home, &gh, "gh pr merge 5", cwd);
+        assert!(denied(&out), "{url}: {out}");
+        assert!(!out.contains("secret"), "{out}");
+        // A call that names another repository is not judged by the directory.
+        for command in [
+            "gh pr merge 5 -R other/repo",
+            "gh pr merge https://ghe.example.com/other/repo/pull/5",
+        ] {
+            let out = answer(&home, &gh, command, cwd);
+            assert!(!denied(&out), "{command}: {out}");
+        }
+    }
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn ssh_over_443_remote_of_a_tracked_repository_blocks() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    git_in(repo.path(), &["init", "-q"]);
+    let url = "ssh://git@ssh.github.com:443/acme/api.git";
+    git_in(repo.path(), &["remote", "add", "origin", url]);
+    let cwd = repo.path().to_str().unwrap();
+    let out = answer(&home, &FakeGh::new(&[], 42), "gh pr merge 5", cwd);
+    assert!(denied(&out), "{out}");
+}
+
+#[test]
+fn a_remote_that_is_not_read_is_named_without_its_url() {
+    let home = home(BAD_BASE);
+    let repo = tempfile::tempdir().unwrap();
+    git_in(repo.path(), &["init", "-q"]);
+    let url = "https://secret@example.com/acme/api.git";
+    git_in(repo.path(), &["remote", "add", "mirror", url]);
+    let cwd = repo.path().to_str().unwrap();
+    let out = answer(&home, &FakeGh::new(&[], 42), "gh pr merge 5", cwd);
+    let message = warning(&out);
+    assert!(message.contains("mirror (host example.com"), "{message}");
+    assert!(!message.contains("secret"), "{message}");
+}
+
+#[test]
+fn a_failed_git_remote_is_not_reported_as_an_unknown_branch() {
+    let home = home(BAD_BASE);
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let out = answer(&home, &FakeGh::new(&[], 42), "gh pr merge 5", cwd);
+    let message = warning(&out);
+    assert!(message.contains("git remote failed"), "{message}");
+    assert!(!message.contains("current branch"), "{message}");
+}
+
+#[test]
+fn the_placeholder_with_gh_repo_blocks_in_a_tracked_clone() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    git_in(repo.path(), &["init", "-q"]);
+    let url = "git@github.com:acme/api.git";
+    git_in(repo.path(), &["remote", "add", "origin", url]);
+    let cwd = repo.path().to_str().unwrap();
+    let command = "GH_REPO=other/repo gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
+    let out = answer(&home, &FakeGh::new(&[], 42), command, cwd);
+    assert!(denied(&out), "{out}");
+}

@@ -6,6 +6,7 @@ use std::process::{Command, Output};
 
 use anyhow::Result;
 use serde_json::Value;
+use url::Url;
 
 use super::error::CheckError;
 use super::github::{Gh, PR_URL, finish};
@@ -174,6 +175,107 @@ fn owner_of(url: &str) -> Option<String> {
     parts.next().filter(|o| !o.is_empty()).map(str::to_owned)
 }
 
+/// What the remotes of a directory say about its repository.
+#[derive(Default)]
+pub(super) struct Remotes {
+    /// `owner/name` of each github.com remote.
+    pub slugs: Vec<String>,
+    /// Each remote that gave no name, with the reason. Never its URL, which
+    /// can hold a token.
+    pub unread: Vec<String>,
+}
+
+/// The github.com remotes of `dir`.
+pub(super) fn remote_slugs(dir: &Path) -> Result<Remotes> {
+    let output = run_git(dir, &["remote", "-v"])?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let cause = format!("git remote failed, {}: {stderr}", output.status);
+        return Err(CheckError::Remotes(cause).into());
+    }
+    let mut remotes = Remotes::default();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(name), Some(url)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        match remote_slug(url, ssh_hostname) {
+            Ok(slug) => remotes.slugs.push(slug),
+            Err(why) => {
+                let entry = format!("{name} ({why})");
+                // Fetch and push lines often repeat one remote.
+                if !remotes.unread.contains(&entry) {
+                    remotes.unread.push(entry);
+                }
+            }
+        }
+    }
+    Ok(remotes)
+}
+
+/// `owner/name` of a remote URL on github.com. `resolve` gives the host name
+/// behind an SSH host alias, as `gh` reads it.
+fn remote_slug(
+    url: &str,
+    resolve: impl Fn(&str) -> Result<String, CheckError>,
+) -> Result<String, CheckError> {
+    let (host, path, ssh) = if url.contains("://") {
+        let parsed = Url::parse(url).map_err(CheckError::BadRemoteUrl)?;
+        let host = parsed
+            .host_str()
+            .ok_or(CheckError::NotGithubUrl)?
+            .to_owned();
+        let ssh = matches!(parsed.scheme(), "ssh" | "git+ssh");
+        (host, parsed.path().to_owned(), ssh)
+    } else {
+        // The scp form, `user@host:owner/name`. A colon after a slash is part
+        // of a local path.
+        let (authority, path) = url
+            .split_once(':')
+            .filter(|(authority, _)| !authority.contains('/'))
+            .ok_or(CheckError::NotGithubUrl)?;
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        (host.to_owned(), path.to_owned(), true)
+    };
+    let is_github = |host: &str| {
+        ["github.com", "ssh.github.com"]
+            .iter()
+            .any(|known| host.eq_ignore_ascii_case(known))
+    };
+    if !is_github(&host) {
+        let real = if ssh {
+            resolve(&host).map_err(|e| CheckError::SshResolve(host.clone(), Box::new(e)))?
+        } else {
+            host.clone()
+        };
+        if !is_github(&real) {
+            return Err(CheckError::NotGithubHost(host));
+        }
+    }
+    slug(path.trim_start_matches('/')).map_err(|_| CheckError::NoOwnerName)
+}
+
+/// The host name `ssh` connects to for `host`, after its own configuration.
+fn ssh_hostname(host: &str) -> Result<String, CheckError> {
+    // ssh would read a leading "-" as an option.
+    if host.starts_with('-') {
+        return Err(CheckError::NotHostName);
+    }
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-G", host]);
+    let output = finish(&mut cmd)
+        .map_err(CheckError::SshSpawn)?
+        .ok_or(CheckError::SshTimedOut)?;
+    if !output.status.success() {
+        return Err(CheckError::SshFailed(output.status));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("hostname "))
+        .map(|name| name.trim().to_owned())
+        .ok_or(CheckError::NoSshHostname)
+}
+
 /// `owner/name` from a `-R` value: `owner/name`, `github.com/owner/name` or its URL.
 pub(super) fn slug(repo: &str) -> Result<String> {
     let trimmed = repo.trim_end_matches('/').trim_end_matches(".git");
@@ -194,4 +296,52 @@ pub(super) fn slug(repo: &str) -> Result<String> {
 fn is_number(pr: &str) -> bool {
     let digits = pr.strip_prefix('#').unwrap_or(pr);
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CheckError, remote_slug};
+
+    fn alias(host: &str) -> Result<String, CheckError> {
+        match host {
+            "github-work" => Ok("github.com".to_owned()),
+            "broken" => Err(CheckError::SshTimedOut),
+            other => Ok(other.to_owned()),
+        }
+    }
+
+    #[test]
+    fn reads_each_form_of_a_github_remote() {
+        for url in [
+            "https://github.com/acme/api.git",
+            "https://token@github.com/acme/api",
+            "ssh://git@ssh.github.com:443/acme/api.git",
+            "git@github.com:acme/api.git",
+            "git@github.com:/acme/api.git",
+            "git@github-work:acme/api.git",
+            "ssh://git@github-work/acme/api.git",
+        ] {
+            assert_eq!(
+                remote_slug(url, alias).ok().as_deref(),
+                Some("acme/api"),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn says_why_a_remote_is_not_read() {
+        for (url, why) in [
+            ("git@gitlab.com:acme/api.git", "not github.com"),
+            ("https://github-work/acme/api", "not github.com"),
+            ("git@broken:acme/api.git", "ssh timed out"),
+            ("/srv/git/api.git", "not a github.com URL"),
+            ("https://github.com/acme", "no owner/name"),
+            ("https://token@[bad/acme/api", "bad URL"),
+        ] {
+            let err = remote_slug(url, alias).unwrap_err().to_string();
+            assert!(err.contains(why), "{url}: {err}");
+            assert!(!err.contains("token"), "{err}");
+        }
+    }
 }
