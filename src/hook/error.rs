@@ -58,6 +58,17 @@ pub enum CheckError {
     NoBranch(String),
     /// The remotes of the directory cannot be listed.
     Remotes(String),
+    BadRemoteUrl(url::ParseError),
+    NotGithubUrl,
+    NotGithubHost(String),
+    NoOwnerName,
+    /// An SSH host alias cannot be resolved.
+    SshResolve(String, Box<CheckError>),
+    NotHostName,
+    SshSpawn(std::io::Error),
+    SshTimedOut,
+    SshFailed(std::process::ExitStatus),
+    NoSshHostname,
     NoOpenPr(String),
     ManyOpenPrs(String),
 }
@@ -121,6 +132,16 @@ impl fmt::Display for CheckError {
                 "cannot tell the pull request of the current branch: {cause}. {NAME_IT}"
             ),
             Self::Remotes(cause) => write!(f, "{cause}"),
+            Self::BadRemoteUrl(cause) => write!(f, "bad URL: {cause}"),
+            Self::NotGithubUrl => write!(f, "not a github.com URL"),
+            Self::NotGithubHost(host) => write!(f, "host {host} is not github.com"),
+            Self::NoOwnerName => write!(f, "no owner/name in its path"),
+            Self::SshResolve(host, cause) => write!(f, "cannot resolve SSH host {host}: {cause}"),
+            Self::NotHostName => write!(f, "not a host name"),
+            Self::SshSpawn(cause) => write!(f, "cannot run ssh: {cause}"),
+            Self::SshTimedOut => write!(f, "ssh timed out"),
+            Self::SshFailed(status) => write!(f, "ssh -G failed, {status}"),
+            Self::NoSshHostname => write!(f, "ssh -G gave no hostname"),
             Self::NoOpenPr(head) => write!(f, "no open pull request for {head}. {NAME_IT}"),
             Self::ManyOpenPrs(head) => {
                 write!(f, "{head} has more than one open pull request. {NAME_IT}")

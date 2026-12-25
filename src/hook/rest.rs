@@ -215,10 +215,16 @@ pub(super) fn remote_slugs(dir: &Path) -> Result<Remotes> {
 
 /// `owner/name` of a remote URL on github.com. `resolve` gives the host name
 /// behind an SSH host alias, as `gh` reads it.
-fn remote_slug(url: &str, resolve: impl Fn(&str) -> Result<String>) -> Result<String, String> {
+fn remote_slug(
+    url: &str,
+    resolve: impl Fn(&str) -> Result<String, CheckError>,
+) -> Result<String, CheckError> {
     let (host, path, ssh) = if url.contains("://") {
-        let parsed = Url::parse(url).map_err(|e| format!("bad URL: {e}"))?;
-        let host = parsed.host_str().ok_or("not a github.com URL")?.to_owned();
+        let parsed = Url::parse(url).map_err(CheckError::BadRemoteUrl)?;
+        let host = parsed
+            .host_str()
+            .ok_or(CheckError::NotGithubUrl)?
+            .to_owned();
         let ssh = matches!(parsed.scheme(), "ssh" | "git+ssh");
         (host, parsed.path().to_owned(), ssh)
     } else {
@@ -227,7 +233,7 @@ fn remote_slug(url: &str, resolve: impl Fn(&str) -> Result<String>) -> Result<St
         let (authority, path) = url
             .split_once(':')
             .filter(|(authority, _)| !authority.contains('/'))
-            .ok_or("not a github.com URL")?;
+            .ok_or(CheckError::NotGithubUrl)?;
         let host = authority.rsplit('@').next().unwrap_or(authority);
         (host.to_owned(), path.to_owned(), true)
     };
@@ -238,30 +244,36 @@ fn remote_slug(url: &str, resolve: impl Fn(&str) -> Result<String>) -> Result<St
     };
     if !is_github(&host) {
         let real = if ssh {
-            resolve(&host).map_err(|e| format!("cannot resolve SSH host {host}: {e}"))?
+            resolve(&host).map_err(|e| CheckError::SshResolve(host.clone(), Box::new(e)))?
         } else {
             host.clone()
         };
         if !is_github(&real) {
-            return Err(format!("host {host} is not github.com"));
+            return Err(CheckError::NotGithubHost(host));
         }
     }
-    slug(path.trim_start_matches('/')).map_err(|_| "no owner/name in its path".to_owned())
+    slug(path.trim_start_matches('/')).map_err(|_| CheckError::NoOwnerName)
 }
 
 /// The host name `ssh` connects to for `host`, after its own configuration.
-fn ssh_hostname(host: &str) -> Result<String> {
+fn ssh_hostname(host: &str) -> Result<String, CheckError> {
     // ssh would read a leading "-" as an option.
-    anyhow::ensure!(!host.starts_with('-'), "not a host name");
+    if host.starts_with('-') {
+        return Err(CheckError::NotHostName);
+    }
     let mut cmd = Command::new("ssh");
     cmd.args(["-G", host]);
-    let output = finish(&mut cmd)?.ok_or_else(|| anyhow::anyhow!("ssh timed out"))?;
-    anyhow::ensure!(output.status.success(), "ssh -G failed, {}", output.status);
+    let output = finish(&mut cmd)
+        .map_err(CheckError::SshSpawn)?
+        .ok_or(CheckError::SshTimedOut)?;
+    if !output.status.success() {
+        return Err(CheckError::SshFailed(output.status));
+    }
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .find_map(|line| line.strip_prefix("hostname "))
         .map(|name| name.trim().to_owned())
-        .ok_or_else(|| anyhow::anyhow!("ssh -G gave no hostname"))
+        .ok_or(CheckError::NoSshHostname)
 }
 
 /// `owner/name` from a `-R` value: `owner/name`, `github.com/owner/name` or its URL.
@@ -288,12 +300,12 @@ fn is_number(pr: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::remote_slug;
+    use super::{CheckError, remote_slug};
 
-    fn alias(host: &str) -> anyhow::Result<String> {
+    fn alias(host: &str) -> Result<String, CheckError> {
         match host {
             "github-work" => Ok("github.com".to_owned()),
-            "broken" => anyhow::bail!("no ssh"),
+            "broken" => Err(CheckError::SshTimedOut),
             other => Ok(other.to_owned()),
         }
     }
@@ -309,7 +321,11 @@ mod tests {
             "git@github-work:acme/api.git",
             "ssh://git@github-work/acme/api.git",
         ] {
-            assert_eq!(remote_slug(url, alias).as_deref(), Ok("acme/api"), "{url}");
+            assert_eq!(
+                remote_slug(url, alias).ok().as_deref(),
+                Some("acme/api"),
+                "{url}"
+            );
         }
     }
 
@@ -318,12 +334,12 @@ mod tests {
         for (url, why) in [
             ("git@gitlab.com:acme/api.git", "not github.com"),
             ("https://github-work/acme/api", "not github.com"),
-            ("git@broken:acme/api.git", "no ssh"),
+            ("git@broken:acme/api.git", "ssh timed out"),
             ("/srv/git/api.git", "not a github.com URL"),
             ("https://github.com/acme", "no owner/name"),
             ("https://token@[bad/acme/api", "bad URL"),
         ] {
-            let err = remote_slug(url, alias).unwrap_err();
+            let err = remote_slug(url, alias).unwrap_err().to_string();
             assert!(err.contains(why), "{url}: {err}");
             assert!(!err.contains("token"), "{err}");
         }
