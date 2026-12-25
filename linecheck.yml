@@ -1,0 +1,13 @@
+rules:
+  - pattern: "**/*.{rs,md,toml,yml}"
+    warn: 200
+    error: 400
+  # Integration tests are long by nature. Lower this after tests/hook.rs is split.
+  - pattern: "tests/**/*.rs"
+    warn: 400
+    error: 700
+
+exclude:
+  - "target/**"
+  - "Cargo.lock"
+  - "LICENSE"

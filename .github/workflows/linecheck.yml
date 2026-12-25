@@ -1,0 +1,30 @@
+name: linecheck
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Org policy allows only actions/* and friends, so install the pinned release binary.
+      - name: Install linecheck
+        env:
+          ARCHIVE: linecheck-v1.2.2-x86_64-unknown-linux-gnu
+          SHA256: 12814fe7126a4f35924d933ad7c8f126066fde64d0b79717e92a60371d3d286b
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/tupe12334/linecheck/releases/download/v1.2.2/$ARCHIVE.tar.gz"
+          echo "$SHA256  $ARCHIVE.tar.gz" | sha256sum -c
+          tar xzf "$ARCHIVE.tar.gz"
+          echo "$RUNNER_TEMP/$ARCHIVE" >> "$GITHUB_PATH"
+      - name: Run linecheck
+        run: linecheck .
