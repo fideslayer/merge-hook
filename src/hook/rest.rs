@@ -2,7 +2,7 @@
 //! refuse GitHub's GraphQL API, which `gh pr view` uses.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -133,9 +133,7 @@ fn json(gh: &dyn Gh, args: &[&str], path: &str, dir: Option<&Path>) -> Result<Va
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<Output> {
-    let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(dir);
-    let output = finish(&mut cmd)
+    let output = finish(duct::cmd("git", args).dir(dir))
         .map_err(CheckError::GitSpawn)?
         .ok_or(CheckError::GitTimedOut)?;
     Ok(output)
@@ -261,9 +259,7 @@ fn ssh_hostname(host: &str) -> Result<String, CheckError> {
     if host.starts_with('-') {
         return Err(CheckError::NotHostName);
     }
-    let mut cmd = Command::new("ssh");
-    cmd.args(["-G", host]);
-    let output = finish(&mut cmd)
+    let output = finish(duct::cmd!("ssh", "-G", host))
         .map_err(CheckError::SshSpawn)?
         .ok_or(CheckError::SshTimedOut)?;
     if !output.status.success() {
