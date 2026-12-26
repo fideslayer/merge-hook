@@ -1,14 +1,13 @@
 //! Resolves a merge's pull request with the `gh` CLI, in the merge's directory.
 
 use std::io::ErrorKind;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 use std::sync::LazyLock;
-use std::thread::{JoinHandle, sleep, spawn};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
+use duct::Expression;
 use gh_pr_merge_hook::Merge;
 use regex::Regex;
 use serde_json::Value;
@@ -45,17 +44,16 @@ impl Default for Cli {
 
 impl Gh for Cli {
     fn run(&self, args: &[String], dir: Option<&Path>) -> Result<String> {
-        let mut cmd = Command::new(&self.program);
-        cmd.args(args);
+        // `as_os_str`: duct turns a relative `PathBuf` into `./gh`, which skips `PATH`.
+        let mut cmd = duct::cmd(self.program.as_os_str(), args);
         if let Some(dir) = dir {
-            // A missing directory makes spawn fail with NotFound, like a missing gh.
             if !dir.is_dir() {
                 return Err(CheckError::GhNoDirectory(dir.display().to_string()).into());
             }
-            cmd.current_dir(dir);
+            cmd = cmd.dir(dir);
         }
         let command = args.first().cloned().unwrap_or_default();
-        let output = finish(&mut cmd)
+        let output = finish(cmd)
             .map_err(|err| {
                 if err.kind() == ErrorKind::NotFound {
                     CheckError::GhNotInstalled
@@ -91,41 +89,17 @@ impl Gh for Cli {
 
 /// Run `cmd` to its end. `None` when it takes too long. Both pipes are read
 /// while it runs: a large answer would otherwise fill one and stall it.
-pub(super) fn finish(cmd: &mut Command) -> std::io::Result<Option<Output>> {
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
-    let deadline = Instant::now() + CALL_TIMEOUT;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            // The readers are left behind: a grandchild can hold a pipe open.
-            child.wait()?;
-            return Ok(None);
-        }
-        sleep(Duration::from_millis(20));
-    };
-    Ok(Some(Output {
-        status,
-        stdout: stdout.join().unwrap_or_else(|_| Ok(Vec::new()))?,
-        stderr: stderr.join().unwrap_or_else(|_| Ok(Vec::new()))?,
-    }))
+/// Runs `cmd` and captures its output. `None` means the time limit passed, either
+/// before the program exited or before every holder of its output pipes closed them.
+pub(super) fn finish(cmd: Expression) -> std::io::Result<Option<Output>> {
+    let handle = cmd.stdout_capture().stderr_capture().unchecked().start()?;
+    let output = handle.wait_timeout(CALL_TIMEOUT)?.cloned();
+    if output.is_none() {
+        handle.kill()?;
+    }
+    Ok(output)
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<std::io::Result<Vec<u8>>> {
-    spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            pipe.read_to_end(&mut bytes)?;
-        }
-        Ok(bytes)
-    })
-}
-
-/// The pull request a merge targets, with the commit and repository id.
 #[derive(Debug, Clone)]
 pub struct PrInfo {
     pub repo: String,
