@@ -6,12 +6,9 @@ mod support;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use merge_hook::hook::{self, Guard};
 use merge_hook::store;
 use serde_json::{Value, json};
 use support::*;
-
-const BAD_BASE: &str = "http://127.0.0.1:1";
 
 /// Fake registry. `validations` maps a System id, or `sid?query`, to an answer.
 fn registry(systems: Value, validations: &[(&str, u16, Value)]) -> Fake {
@@ -39,44 +36,6 @@ fn registry(systems: Value, validations: &[(&str, u16, Value)]) -> Fake {
 
 fn approved_system() -> Value {
     json!({ "systems": [{ "system_id": "s1", "name": "Checkout" }] })
-}
-
-/// Run the hook on one Bash command and return what it printed.
-fn answer(home: &Home, gh: &FakeGh, command: &str, cwd: &str) -> String {
-    let guard = Guard {
-        config: &home.config,
-        gh,
-        tokens: &home.tokens,
-    };
-    let mut out = Vec::new();
-    let _ = hook::run(bash_event(command, cwd).as_bytes(), &mut out, &guard);
-    String::from_utf8(out).unwrap()
-}
-
-/// Run the hook on one MCP merge call and return what it printed.
-fn answer_mcp(home: &Home, gh: &FakeGh, input: Value) -> String {
-    let guard = Guard {
-        config: &home.config,
-        gh,
-        tokens: &home.tokens,
-    };
-    let event = mcp_event("mcp__github__merge_pull_request", input, "/work");
-    let mut out = Vec::new();
-    let _ = hook::run(event.as_bytes(), &mut out, &guard);
-    String::from_utf8(out).unwrap()
-}
-
-fn denied(out: &str) -> bool {
-    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
-    value["hookSpecificOutput"]["permissionDecision"] == "deny"
-}
-
-fn warning(out: &str) -> String {
-    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
-    value["systemMessage"]
-        .as_str()
-        .expect("systemMessage")
-        .to_owned()
 }
 
 const MERGE: &str = "gh pr merge 5 -R acme/api";
@@ -456,7 +415,7 @@ fn mcp_merge_of_unapproved_system_blocks() {
     let fake = registry(approved_system(), &[]);
     let home = home(&fake.url);
     let input = json!({ "owner": "acme", "repo": "api", "pull_number": 5 });
-    let out = answer_mcp(&home, &gh_for_5(), input);
+    let out = answer_mcp(&home, &gh_for_5(), input, "/work");
     assert!(denied(&out), "{out}");
     assert!(out.contains("no_run"), "{out}");
 }
@@ -470,7 +429,7 @@ fn mcp_merge_is_checked_against_its_own_pull_request() {
     let home = home(&fake.url);
     let gh = gh_for_5();
     let input = json!({ "owner": "acme", "repo": "api", "pull_number": 5 });
-    assert_eq!(answer_mcp(&home, &gh, input), "");
+    assert_eq!(answer_mcp(&home, &gh, input, "/work"), "");
     let views = gh.view_calls();
     assert_eq!(views.len(), 1);
     assert!(
@@ -491,7 +450,7 @@ fn mcp_merge_without_pull_number_on_tracked_repository_blocks() {
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
     let gh = FakeGh::new(&[], 42);
     let input = json!({ "owner": "acme", "repo": "api" });
-    assert!(denied(&answer_mcp(&home, &gh, input)));
+    assert!(denied(&answer_mcp(&home, &gh, input, "/work")));
     assert_eq!(gh.call_count(), 0);
 }
 
@@ -500,7 +459,7 @@ fn mcp_merge_without_pull_number_untracked_allows_with_warning() {
     let home = home(BAD_BASE);
     let gh = FakeGh::new(&[], 42);
     let input = json!({ "owner": "acme", "repo": "api" });
-    let out = answer_mcp(&home, &gh, input);
+    let out = answer_mcp(&home, &gh, input, "/work");
     assert!(!denied(&out));
     assert!(warning(&out).contains("could not check"), "{out}");
     assert_eq!(gh.call_count(), 0);
@@ -540,13 +499,13 @@ fn the_placeholder_repository_is_looked_up_from_the_directory() {
 }
 
 #[test]
-fn the_placeholder_with_gh_repo_looks_nothing_up() {
+fn the_placeholder_with_gh_repo_looks_up_that_repository() {
     let home = home(BAD_BASE);
     let gh = gh_for_5();
     let command = "GH_REPO=other/repo gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
     let out = answer(&home, &gh, command, "/work");
-    assert!(warning(&out).contains("GH_REPO"), "{out}");
-    assert_eq!(gh.call_count(), 0);
+    assert!(gh.call_count() > 0);
+    assert!(warning(&out).contains("cannot reach FidesLayer"), "{out}");
 }
 
 #[test]
@@ -581,15 +540,6 @@ fn unresolved_merge_without_repo_blocks_when_a_directory_remote_is_tracked() {
             assert!(!denied(&out), "{command}: {out}");
         }
     }
-}
-
-fn git_in(dir: &std::path::Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 #[test]
@@ -631,7 +581,7 @@ fn a_failed_git_remote_is_not_reported_as_an_unknown_branch() {
 }
 
 #[test]
-fn the_placeholder_with_gh_repo_blocks_in_a_tracked_clone() {
+fn the_placeholder_with_another_gh_repo_warns_in_a_tracked_clone() {
     let home = home(BAD_BASE);
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
     let repo = tempfile::tempdir().unwrap();
@@ -641,5 +591,8 @@ fn the_placeholder_with_gh_repo_blocks_in_a_tracked_clone() {
     let cwd = repo.path().to_str().unwrap();
     let command = "GH_REPO=other/repo gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
     let out = answer(&home, &FakeGh::new(&[], 42), command, cwd);
-    assert!(denied(&out), "{out}");
+    assert!(!denied(&out), "{out}");
+    let message = warning(&out);
+    assert!(message.contains("no pull request found"), "{message}");
+    assert!(!message.contains("This repository is tracked"), "{message}");
 }

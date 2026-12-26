@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use merge_hook::hook::github::Gh;
+use merge_hook::hook::{self, Guard};
 use merge_hook::{Config, TokenSource};
 use serde_json::{Value, json};
 
@@ -219,4 +220,54 @@ pub fn routes(map: HashMap<String, (u16, Value)>) -> Handler {
             .cloned()
             .unwrap_or((404, json!({ "error": "not_found" })))
     })
+}
+
+pub const BAD_BASE: &str = "http://127.0.0.1:1";
+
+/// Run `git` in `dir`, and fail the test when it fails.
+pub fn git_in(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// Run the hook on one Bash command and return what it printed.
+pub fn answer(home: &Home, gh: &FakeGh, command: &str, cwd: &str) -> String {
+    let guard = Guard {
+        config: &home.config,
+        gh,
+        tokens: &home.tokens,
+    };
+    let mut out = Vec::new();
+    let _ = hook::run(bash_event(command, cwd).as_bytes(), &mut out, &guard);
+    String::from_utf8(out).unwrap()
+}
+
+/// Run the hook on one MCP merge call from `cwd` and return what it printed.
+pub fn answer_mcp(home: &Home, gh: &FakeGh, input: Value, cwd: &str) -> String {
+    let guard = Guard {
+        config: &home.config,
+        gh,
+        tokens: &home.tokens,
+    };
+    let event = mcp_event("mcp__github__merge_pull_request", input, cwd);
+    let mut out = Vec::new();
+    let _ = hook::run(event.as_bytes(), &mut out, &guard);
+    String::from_utf8(out).unwrap()
+}
+
+pub fn denied(out: &str) -> bool {
+    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
+    value["hookSpecificOutput"]["permissionDecision"] == "deny"
+}
+
+pub fn warning(out: &str) -> String {
+    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
+    value["systemMessage"]
+        .as_str()
+        .expect("systemMessage")
+        .to_owned()
 }

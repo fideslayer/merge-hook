@@ -58,7 +58,10 @@ are checked.
 If FidesLayer cannot be reached, or the token source has no token, or the directory is
 unknown, the merge is blocked only when the repository was seen before with a
 System (`~/.fideslayer/tracked.json`). When the command names no repository,
-the GitHub remotes of its directory count as that repository (an SSH host alias counts, as `ssh -G` resolves it; a remote that is not read is named in the message). Otherwise the merge is allowed with a
+the GitHub remotes of its directory count as that repository, once the lookup
+of the pull request fails. A plain `GH_REPO=owner/name` in the command names the
+repository instead. An SSH host alias counts, as `ssh -G` resolves it. A remote
+that is not read is named in the message. Otherwise the merge is allowed with a
 visible warning.
 
 The library never prints a token. Each call has a timeout of 15 seconds.
