@@ -238,7 +238,7 @@ fn remote_slug(
         (host.to_owned(), path.to_owned(), true)
     };
     let is_github = |host: &str| {
-        ["github.com", "ssh.github.com"]
+        ["github.com", "www.github.com", "ssh.github.com"]
             .iter()
             .any(|known| host.eq_ignore_ascii_case(known))
     };
@@ -316,6 +316,7 @@ mod tests {
             "https://github.com/acme/api.git",
             "https://token@github.com/acme/api",
             "ssh://git@ssh.github.com:443/acme/api.git",
+            "https://www.github.com/acme/api.git",
             "git@github.com:acme/api.git",
             "git@github.com:/acme/api.git",
             "git@github-work:acme/api.git",

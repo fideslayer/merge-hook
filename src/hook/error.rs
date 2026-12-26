@@ -106,7 +106,7 @@ impl fmt::Display for CheckError {
             }
             Self::UnknownRepository => write!(
                 f,
-                "cannot tell which repository GH_REPO names. Merge with the pull request number and -R owner/repo"
+                "cannot tell which repository GH_REPO names. Unset GH_REPO, or name the repository in the command"
             ),
             Self::UnknownDirectory => write!(f, "cannot tell which directory the merge runs in"),
             Self::Read(path, _) => write!(f, "cannot read {path}"),
