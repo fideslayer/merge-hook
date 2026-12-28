@@ -1,7 +1,7 @@
 //! Private JSON files: the tracked repositories. Writes are atomic.
 
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
@@ -13,11 +13,6 @@ use serde_json::{Map, Value};
 
 use crate::config::Config;
 use crate::hook::error::CheckError;
-
-/// Read a JSON file. A missing or invalid file reads as `None`.
-pub fn load_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
-}
 
 /// Write `value` to `path` atomically with `mode`. Creates the folder as `0700`.
 /// Windows has no mode bits, so there `mode` is ignored.
@@ -70,12 +65,16 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::rename(from, to)
 }
 
-/// Repositories that have a System, mapped to their numeric id.
-pub fn tracked(config: &Config) -> Map<String, Value> {
-    match load_json(&tracked_path(config)) {
-        Some(Value::Object(map)) => map,
-        _ => Map::new(),
-    }
+/// Repositories that have a System, mapped to their numeric id. A missing file is empty.
+pub fn tracked(config: &Config) -> Result<Map<String, Value>> {
+    let path = tracked_path(config);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Map::new()),
+        Err(err) => return Err(CheckError::TrackedFile(path, err.into()).into()),
+    };
+    serde_json::from_str::<Map<String, Value>>(&text)
+        .map_err(|err| CheckError::TrackedFile(path, err.into()).into())
 }
 
 fn tracked_path(config: &Config) -> std::path::PathBuf {
@@ -83,7 +82,7 @@ fn tracked_path(config: &Config) -> std::path::PathBuf {
 }
 
 pub fn remember_tracked(config: &Config, repo: &str, repo_id: u64) -> Result<()> {
-    let mut map = tracked(config);
+    let mut map = tracked(config)?;
     map.insert(repo.to_owned(), Value::from(repo_id));
     save_json(&tracked_path(config), &Value::Object(map), 0o600)
 }

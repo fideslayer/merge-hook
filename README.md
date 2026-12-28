@@ -60,7 +60,9 @@ If FidesLayer cannot be reached, or the token source has no token, or the direct
 unknown, the merge is blocked only when the repository was seen before with a
 System (`~/.fideslayer/tracked.json`). When the command names no repository,
 the GitHub remotes of its directory count as that repository (an SSH host alias counts, as `ssh -G` resolves it; a remote that is not read is named in the message). Otherwise the merge is allowed with a
-visible warning.
+visible warning. A missing `tracked.json` is empty. A damaged one blocks each
+merge that cannot be checked or that needs the file, until the user repairs or
+restores it. A repository with no System stays allowed.
 
 The library never prints a token. Each call has a timeout of 15 seconds.
 

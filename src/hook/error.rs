@@ -2,6 +2,7 @@
 //! there is one, the next step.
 
 use std::fmt;
+use std::path::PathBuf;
 
 /// The next step when the pull request cannot be told from the call.
 const NAME_IT: &str = "Merge with the pull request number and -R owner/repo";
@@ -73,6 +74,8 @@ pub enum CheckError {
     NoSshHostname,
     NoOpenPr(String),
     ManyOpenPrs(String),
+    /// The list of tracked repositories cannot be read or parsed.
+    TrackedFile(PathBuf, anyhow::Error),
 }
 
 impl fmt::Display for CheckError {
@@ -157,6 +160,11 @@ impl fmt::Display for CheckError {
             Self::ManyOpenPrs(head) => {
                 write!(f, "{head} has more than one open pull request. {NAME_IT}")
             }
+            Self::TrackedFile(path, _) => write!(
+                f,
+                "cannot read the list of tracked repositories, {}",
+                path.display()
+            ),
         }
     }
 }
@@ -187,12 +195,21 @@ fn with_text(text: Option<&str>) -> String {
 impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Read(_, cause) | Self::Token(cause) => Some(cause.as_ref()),
+            Self::Read(_, cause) | Self::Token(cause) | Self::TrackedFile(_, cause) => {
+                Some(cause.as_ref())
+            }
             Self::BadJson(_, cause) => Some(cause),
             Self::RegistryUnreachable(cause) | Self::RegistryAnswer(cause) => Some(cause),
             _ => None,
         }
     }
+}
+
+/// The block when tracked.json cannot be read. Never tell the user to delete it.
+pub(super) fn tracked_file_block(cause: &str) -> String {
+    format!(
+        "FidesLayer merge hook blocked this merge: {cause}. Ask the user to repair or restore this file, then retry.\n"
+    )
 }
 
 /// The block for a commit that is not the one FidesLayer checked.

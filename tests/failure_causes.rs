@@ -2,6 +2,7 @@
 
 mod support;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use merge_hook::TokenSource;
@@ -13,6 +14,47 @@ use support::*;
 
 const BAD_BASE: &str = "http://127.0.0.1:1";
 const MERGE: &str = "gh pr merge 5 -R acme/api";
+
+/// Fake registry. `validations` maps a System id to an answer.
+fn registry(systems: Value, validations: &[(&str, u16, Value)]) -> Fake {
+    let validations: HashMap<String, (u16, Value)> = validations
+        .iter()
+        .map(|(k, s, b)| (k.to_string(), (*s, b.clone())))
+        .collect();
+    let handler: Handler = Arc::new(move |req: &Req| {
+        let segments: Vec<&str> = req.path.split('/').collect();
+        match req.path.as_str() {
+            "/api/v1/github-repositories/42/systems" => (200, systems.clone()),
+            _ if segments.get(3) == Some(&"systems") => validations
+                .get(segments[4])
+                .cloned()
+                .unwrap_or((404, json!({ "error": "no_run" }))),
+            _ => (404, json!({ "error": "not_found" })),
+        }
+    });
+    serve(handler)
+}
+
+fn approved_system() -> Value {
+    json!({ "systems": [{ "system_id": "s1", "name": "Checkout" }] })
+}
+
+/// Write `text` as the tracked.json of `home`.
+fn write_tracked(home: &Home, text: &str) {
+    std::fs::create_dir_all(&home.config.state_dir).unwrap();
+    std::fs::write(home.config.state_dir.join("tracked.json"), text).unwrap();
+}
+
+/// A damaged tracked.json blocks the merge, names the file once, and is left as it was.
+fn assert_damaged_blocks(fake: &Fake, text: &str) {
+    let home = home(&fake.url);
+    write_tracked(&home, text);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert_eq!(out.matches("tracked.json").count(), 1, "{out}");
+    let path = home.config.state_dir.join("tracked.json");
+    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+}
 
 /// Fake registry whose systems lookup answers `status` with `body`.
 fn systems_answer(status: u16, body: Value) -> Fake {
@@ -59,6 +101,51 @@ impl TokenSource for NoToken {
     fn token(&self) -> anyhow::Result<String> {
         Err(anyhow::anyhow!("signed out, run `test sign-in`"))
     }
+}
+
+#[test]
+fn damaged_tracked_file_blocks_an_unreachable_untracked_repository() {
+    let home = home(BAD_BASE);
+    write_tracked(&home, "{");
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("cannot reach FidesLayer"), "{out}");
+    assert_eq!(out.matches("tracked.json").count(), 1, "{out}");
+}
+
+#[test]
+fn damaged_tracked_file_blocks_a_system_that_is_not_approved() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "pending" }))],
+    );
+    assert_damaged_blocks(&fake, "{");
+}
+
+#[test]
+fn damaged_tracked_file_blocks_a_system_that_is_approved() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "approved" }))],
+    );
+    assert_damaged_blocks(&fake, "{");
+}
+
+#[test]
+fn tracked_file_that_is_not_an_object_blocks() {
+    let home = home(BAD_BASE);
+    write_tracked(&home, "[]");
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert_eq!(out.matches("tracked.json").count(), 1, "{out}");
+}
+
+#[test]
+fn missing_tracked_file_warns_and_allows_an_unreachable_repository() {
+    let home = home(BAD_BASE);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(!denied(&out), "{out}");
+    assert!(warning(&out).contains("could not check"), "{out}");
 }
 
 #[test]

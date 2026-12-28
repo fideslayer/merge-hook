@@ -132,11 +132,21 @@ fn pinned_head(args: &[String]) -> Option<String> {
 
 /// Block when the repository is tracked. Otherwise allow with a visible warning.
 fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
+    // Block before any second read: that read could succeed and allow the merge.
+    if let Some(CheckError::TrackedFile(..)) = err.downcast_ref::<CheckError>() {
+        return Outcome::Block(error::tracked_file_block(&format!("{err:#}")));
+    }
     let next = err
         .downcast_ref::<CheckError>()
         .map_or(FIX_THE_CAUSE, CheckError::next_step);
     let why = format!("{err:#}");
-    let tracked = store::tracked(config);
+    let tracked = match store::tracked(config) {
+        Ok(map) => map,
+        Err(file) => {
+            let cause = format!("{why}. {file:#}");
+            return Outcome::Block(error::tracked_file_block(&cause));
+        }
+    };
     // GitHub names ignore letter case.
     let is_tracked = |repo: &String| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo));
     let by_name = seen.repo.as_ref().is_some_and(is_tracked);
