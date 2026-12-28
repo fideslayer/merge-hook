@@ -15,6 +15,10 @@ static GH_REPO_WORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^\s*(?:\w+=\S+\s+)*GH_REPO=("[^"]*"|'[^']*'|\S+)(?:\s|$)"#).expect("valid regex")
 });
 
+/// A command that starts with `gh`, after any `NAME=value` prefixes.
+static GH_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:\w+=\S+\s+)*gh\s").expect("valid regex"));
+
 /// A quoted `--body`, `--title`, `--subject`, `-b` or `-t` value. Its text is not a directory change.
 static QUOTED_FLAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?:^|\s)(?:--(?:body|title|subject)|-[bt])(?:=|\s+)("[^"]*"|'[^']*')"#)
@@ -63,9 +67,10 @@ pub fn merge_dir(cwd: Option<&str>, command: &str, cd: Option<&str>) -> Option<P
 /// The command with each quoted flag value blanked, so its words are not a
 /// directory change. Only when the command has no other quote, and the value
 /// holds no `$`, backtick or `\`: then the quotes match the shell's exactly.
+/// Only a `gh` call: `watch -t "cd x && ..."` runs its quoted value as a script.
 fn without_flag_values(command: &str) -> Cow<'_, str> {
     let quotes = command.matches(['"', '\'']).count();
-    if quotes != 2 || command.contains('\\') {
+    if quotes != 2 || command.contains('\\') || !GH_FIRST.is_match(command) {
         return Cow::Borrowed(command);
     }
     QUOTED_FLAG.replace_all(command, |caps: &regex::Captures| {
@@ -177,6 +182,14 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn quoted_flag_of_a_wrapper_is_a_directory_change() {
+        assert_eq!(
+            merge_dir(Some("/work"), "watch -t \"cd /x && gh pr merge 5\"", Some("/x")),
+            Some(PathBuf::from("/x"))
+        );
     }
 
     #[test]
