@@ -43,8 +43,14 @@ pub enum CheckError {
     /// A file to save has no folder or no name.
     BadSavePath(&'static str),
     Token(String),
-    SignInRefused(String),
-    RegistryStatus(u16),
+    SignInRefused {
+        hint: String,
+        trace_id: Option<String>,
+    },
+    RegistryStatus {
+        status: u16,
+        trace_id: Option<String>,
+    },
     RegistryUrl,
     /// The pull request lookup gave something that is not a list.
     NotAList(String),
@@ -71,6 +77,18 @@ pub enum CheckError {
     NoSshHostname,
     NoOpenPr(String),
     ManyOpenPrs(String),
+}
+
+impl CheckError {
+    /// The trace code of the registry answer behind this error, if it has one.
+    pub fn trace_id(&self) -> Option<&str> {
+        match self {
+            Self::SignInRefused { trace_id, .. } | Self::RegistryStatus { trace_id, .. } => {
+                trace_id.as_deref()
+            }
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for CheckError {
@@ -115,8 +133,10 @@ impl fmt::Display for CheckError {
             Self::RegistryAnswer(_) => write!(f, "cannot read FidesLayer's answer"),
             Self::BadSavePath(what) => write!(f, "{what}"),
             Self::Token(why) => write!(f, "{why}"),
-            Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
-            Self::RegistryStatus(status) => write!(f, "systems lookup returned HTTP {status}"),
+            Self::SignInRefused { hint, .. } => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
+            Self::RegistryStatus { status, .. } => {
+                write!(f, "systems lookup returned HTTP {status}")
+            }
             Self::RegistryUrl => write!(f, "registry URL cannot have a path"),
             Self::NotAList(path) => write!(f, "gh api {path} gave no list"),
             Self::GraphqlRefused => {

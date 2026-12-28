@@ -1,7 +1,7 @@
 //! Asks the FidesLayer registry whether each System approved the commit.
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use url::Url;
 
 use super::error::CheckError;
@@ -20,11 +20,21 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
     )?;
     let reply = http::get(systems_url.as_str(), Some(&bearer))?;
     if reply.status == 401 {
-        return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
+        return Err(CheckError::SignInRefused {
+            hint: config.sign_in_hint.to_string(),
+            trace_id: trace_id_of(&reply.body),
+        }
+        .into());
     }
     let systems = match reply.body.get("systems") {
         Some(Value::Array(list)) if reply.status == 200 => list,
-        _ => return Err(CheckError::RegistryStatus(reply.status).into()),
+        _ => {
+            return Err(CheckError::RegistryStatus {
+                status: reply.status,
+                trace_id: trace_id_of(&reply.body),
+            }
+            .into());
+        }
     };
     if systems.is_empty() {
         return Ok(None);
@@ -77,7 +87,11 @@ fn validation(
         .append_pair("repository_id", &info.repo_id.to_string());
     let answer = http::get(url.as_str(), Some(bearer))?;
     if answer.status == 401 {
-        return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
+        return Err(CheckError::SignInRefused {
+            hint: config.sign_in_hint.to_string(),
+            trace_id: trace_id_of(&answer.body),
+        }
+        .into());
     }
     if answer.status == 200 && answer.body.get("status").and_then(Value::as_str) == Some("approved")
     {
@@ -94,7 +108,16 @@ fn validation(
         .and_then(Value::as_str)
         .filter(|n| !n.is_empty())
         .unwrap_or("unnamed System");
-    Ok(Some(format!("- {name}: {reason}")))
+    let trace = trace_id_of(&answer.body).unwrap_or_else(|| http::trace_id().to_owned());
+    Ok(Some(format!("- {name}: {reason} (trace code: {trace})")))
+}
+
+/// The trace code of a registry answer, when it is not empty.
+fn trace_id_of(body: &Map<String, Value>) -> Option<String> {
+    body.get("trace_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
 }
 
 /// `base/api/v1/<segments>`, with each segment percent-encoded.

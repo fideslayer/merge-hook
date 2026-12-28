@@ -9,6 +9,7 @@ use super::registry;
 use super::rest;
 use super::target;
 use crate::config::Config;
+use crate::http;
 use crate::store;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,7 +35,7 @@ pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> 
     match verify(guard, merge, cwd, command, &mut seen) {
         Ok(None) => Outcome::Allow,
         Ok(Some(message)) => Outcome::Block(message),
-        Err(err) => unverified(guard.config, &seen, &format!("{err:#}")),
+        Err(err) => unverified(guard.config, &seen, &err),
     }
 }
 
@@ -112,7 +113,8 @@ fn verify(
         // gh would merge a different commit than the one FidesLayer checked.
         let short: String = info.sha.chars().take(12).collect();
         return Ok(Some(format!(
-            "FidesLayer merge hook blocked this merge: --match-head-commit {pinned} is not the checked commit {short}. Retry with the approved commit.\n"
+            "FidesLayer merge hook blocked this merge: --match-head-commit {pinned} is not the checked commit {short}. Retry with the approved commit. (trace code: {})\n",
+            http::trace_id()
         )));
     }
     Ok(verdict)
@@ -133,7 +135,7 @@ fn pinned_head(args: &[String]) -> Option<String> {
 }
 
 /// Block when the repository is tracked. Otherwise allow with a visible warning.
-fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
+fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
     let tracked = store::tracked(config);
     // GitHub names ignore letter case.
     let is_tracked = |repo: &String| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo));
@@ -141,9 +143,20 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     let by_id = seen
         .repo_id
         .is_some_and(|id| tracked.values().any(|v| v.as_u64() == Some(id)));
+    let why = format!("{err:#}");
+    // A token source can carry the code of its own failed call in its text.
+    let tag = if why.contains("(trace code: ") {
+        String::new()
+    } else {
+        let id = err
+            .downcast_ref::<CheckError>()
+            .and_then(CheckError::trace_id)
+            .map_or_else(|| http::trace_id().to_owned(), str::to_owned);
+        format!(" (trace code: {id})")
+    };
     let why = match &seen.remote_error {
-        Some(err) => format!("{why}. The remotes of the directory were not read: {err}"),
-        None => why.to_owned(),
+        Some(remote) => format!("{why}. The remotes of the directory were not read: {remote}"),
+        None => why,
     };
     let why = if seen.remotes.unread.is_empty() {
         why
@@ -162,11 +175,11 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     };
     if let Some(subject) = subject {
         Outcome::Block(format!(
-            "FidesLayer merge hook blocked this merge: {why}.\n{subject} Fix the cause, then retry.\n"
+            "FidesLayer merge hook blocked this merge: {why}.\n{subject} Fix the cause, then retry.{tag}\n"
         ))
     } else {
         Outcome::Warn(format!(
-            "FidesLayer merge hook could not check this merge: {why}. Allowing it."
+            "FidesLayer merge hook could not check this merge: {why}. Allowing it.{tag}"
         ))
     }
 }
