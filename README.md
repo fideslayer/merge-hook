@@ -18,15 +18,8 @@ This crate is a library. It has no binary. Users install the hook through
 [fideslayer/cli](https://github.com/fideslayer/cli), which owns the install,
 the sign-in and the binary. Do not add the hook by hand.
 
-The library exposes three items:
-
-- `TokenSource`: a trait with `token()`. It returns the FidesLayer access token,
-  or a `TokenError` that says why there is no token. The hook shows the error
-  and its cause.
-- `Config`: `registry_url`, `state_dir` (holds `tracked.json`) and `sign_in_hint`
-  (shown when the registry refuses the sign-in).
-- `run(tokens, config) -> ExitCode`: reads one agent hook event from stdin and
-  writes the decision to stdout.
+The public items are documented where they are defined (`src/lib.rs`,
+`src/config.rs`).
 
 The hook needs `gh` (the GitHub CLI) installed and signed in. It runs `gh` to
 find each pull request. If `gh` is missing, the hook says to install it. If
