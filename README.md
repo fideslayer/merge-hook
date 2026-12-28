@@ -21,7 +21,7 @@ the sign-in and the binary. Do not add the hook by hand.
 The library exposes three items:
 
 - `TokenSource`: a trait with `token()`. It returns the FidesLayer access token,
-  or an `anyhow` error that says why there is no token. The hook shows the error
+  or a `TokenError` that says why there is no token. The hook shows the error
   and its cause.
 - `Config`: `registry_url`, `state_dir` (holds `tracked.json`) and `sign_in_hint`
   (shown when the registry refuses the sign-in).

@@ -133,7 +133,9 @@ fn pinned_head(args: &[String]) -> Option<String> {
 /// Block when the repository is tracked. Otherwise allow with a visible warning.
 fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
     // Block before any second read: that read could succeed and allow the merge.
-    if let Some(CheckError::TrackedFile(..)) = err.downcast_ref::<CheckError>() {
+    if let Some(CheckError::TrackedRead(..) | CheckError::TrackedParse(..)) =
+        err.downcast_ref::<CheckError>()
+    {
         return Outcome::Block(error::tracked_file_block(&format!("{err:#}")));
     }
     let next = err

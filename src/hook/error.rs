@@ -4,6 +4,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::TokenError;
+
 /// The next step when the pull request cannot be told from the call.
 const NAME_IT: &str = "Merge with the pull request number and -R owner/repo";
 
@@ -44,7 +46,7 @@ pub enum CheckError {
     /// A file to save has no folder or no name.
     BadSavePath(&'static str),
     /// The token source gave no token. Its error is the cause.
-    Token(anyhow::Error),
+    Token(TokenError),
     SignInRefused(String),
     /// The status of the systems lookup, and the `error` text of its answer.
     RegistryStatus(u16, Option<String>),
@@ -74,8 +76,10 @@ pub enum CheckError {
     NoSshHostname,
     NoOpenPr(String),
     ManyOpenPrs(String),
-    /// The list of tracked repositories cannot be read or parsed.
-    TrackedFile(PathBuf, anyhow::Error),
+    /// The list of tracked repositories cannot be read.
+    TrackedRead(PathBuf, std::io::Error),
+    /// The list of tracked repositories cannot be parsed.
+    TrackedParse(PathBuf, serde_json::Error),
 }
 
 impl fmt::Display for CheckError {
@@ -160,7 +164,7 @@ impl fmt::Display for CheckError {
             Self::ManyOpenPrs(head) => {
                 write!(f, "{head} has more than one open pull request. {NAME_IT}")
             }
-            Self::TrackedFile(path, _) => write!(
+            Self::TrackedRead(path, _) | Self::TrackedParse(path, _) => write!(
                 f,
                 "cannot read the list of tracked repositories, {}",
                 path.display()
@@ -195,9 +199,10 @@ fn with_text(text: Option<&str>) -> String {
 impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Read(_, cause) | Self::Token(cause) | Self::TrackedFile(_, cause) => {
-                Some(cause.as_ref())
-            }
+            Self::Read(_, cause) => Some(cause.as_ref()),
+            Self::Token(cause) => Some(cause),
+            Self::TrackedRead(_, cause) => Some(cause),
+            Self::TrackedParse(_, cause) => Some(cause),
             Self::BadJson(_, cause) => Some(cause),
             Self::RegistryUnreachable(cause) | Self::RegistryAnswer(cause) => Some(cause),
             _ => None,

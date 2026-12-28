@@ -71,10 +71,10 @@ pub fn tracked(config: &Config) -> Result<Map<String, Value>> {
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Map::new()),
-        Err(err) => return Err(CheckError::TrackedFile(path, err.into()).into()),
+        Err(err) => return Err(CheckError::TrackedRead(path, err).into()),
     };
     serde_json::from_str::<Map<String, Value>>(&text)
-        .map_err(|err| CheckError::TrackedFile(path, err.into()).into())
+        .map_err(|err| CheckError::TrackedParse(path, err).into())
 }
 
 fn tracked_path(config: &Config) -> std::path::PathBuf {

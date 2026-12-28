@@ -5,10 +5,10 @@ mod support;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use merge_hook::TokenSource;
 use merge_hook::hook::error::CheckError;
 use merge_hook::hook::{self, Guard};
 use merge_hook::store;
+use merge_hook::{TokenError, TokenSource};
 use serde_json::{Value, json};
 use support::*;
 
@@ -98,8 +98,8 @@ fn gh_for_5() -> FakeGh {
 struct NoToken;
 
 impl TokenSource for NoToken {
-    fn token(&self) -> anyhow::Result<String> {
-        Err(anyhow::anyhow!("signed out, run `test sign-in`"))
+    fn token(&self) -> Result<String, TokenError> {
+        Err(TokenError("signed out, run `test sign-in`".into()))
     }
 }
 
@@ -150,7 +150,7 @@ fn missing_tracked_file_warns_and_allows_an_unreachable_repository() {
 
 #[test]
 fn token_error_is_the_source_of_check_error_token() {
-    let err = CheckError::Token(anyhow::anyhow!("signed out"));
+    let err = CheckError::Token(TokenError("signed out".into()));
     let cause = std::error::Error::source(&err).expect("a cause");
     assert_eq!(cause.to_string(), "signed out");
 }

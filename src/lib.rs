@@ -13,9 +13,21 @@ pub mod store;
 mod config;
 pub use config::Config;
 
+/// Why the token source has no token. Its text is the cause the hook shows.
+#[derive(Debug)]
+pub struct TokenError(pub String);
+
+impl std::fmt::Display for TokenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TokenError {}
+
 /// Supplies the FidesLayer access token. The `Err` names the cause; the hook shows it.
 pub trait TokenSource {
-    fn token(&self) -> anyhow::Result<String>;
+    fn token(&self) -> Result<String, TokenError>;
 }
 
 /// Read one agent hook event from stdin, check its merges, write the decision to stdout.
