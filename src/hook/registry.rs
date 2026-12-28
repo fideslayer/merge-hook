@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::Value;
 use url::Url;
 
-use super::error::CheckError;
+use super::error::{self, CheckError};
 use super::github::PrInfo;
 use crate::TokenSource;
 use crate::config::Config;
@@ -54,11 +54,11 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
         return Ok(None);
     }
     let short: String = info.sha.chars().take(12).collect();
-    Ok(Some(format!(
-        "FidesLayer merge hook blocked this merge: {}#{} at {short} is not approved.\n{}\nAgent: create and submit a FidesLayer run for this exact commit through the FidesLayer MCP server, then retry the merge.\n",
-        info.repo,
-        info.number,
-        problems.join("\n")
+    Ok(Some(error::not_approved(
+        &info.repo,
+        &info.number,
+        &short,
+        &problems.join("\n"),
     )))
 }
 
@@ -91,13 +91,13 @@ fn validation(
         .get("error")
         .or_else(|| answer.body.get("status"))
         .map(text)
-        .unwrap_or_else(|| format!("HTTP {}", answer.status));
+        .unwrap_or_else(|| error::http_status(answer.status));
     let name = system
         .get("name")
         .and_then(Value::as_str)
         .filter(|n| !n.is_empty())
-        .unwrap_or("unnamed System");
-    Ok(Some(format!("- {name}: {reason}")))
+        .unwrap_or(error::UNNAMED_SYSTEM);
+    Ok(Some(error::problem_line(name, &reason)))
 }
 
 /// A JSON string as it is; any other value as JSON.

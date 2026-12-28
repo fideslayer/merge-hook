@@ -193,3 +193,57 @@ impl std::error::Error for CheckError {
         }
     }
 }
+
+/// The block for a commit that is not the one FidesLayer checked.
+pub(super) fn head_commit_mismatch(pinned: &str, checked: &str) -> String {
+    format!(
+        "FidesLayer merge hook blocked this merge: --match-head-commit {pinned} is not the checked commit {checked}. Retry with the approved commit.\n"
+    )
+}
+
+/// The block for a commit that a System did not approve.
+pub(super) fn not_approved(repo: &str, number: &str, short: &str, problems: &str) -> String {
+    format!(
+        "FidesLayer merge hook blocked this merge: {repo}#{number} at {short} is not approved.\n{problems}\nAgent: create and submit a FidesLayer run for this exact commit through the FidesLayer MCP server, then retry the merge.\n"
+    )
+}
+
+/// The label of a System that has no name.
+pub(super) const UNNAMED_SYSTEM: &str = "unnamed System";
+
+/// One System's line of the block.
+pub(super) fn problem_line(system: &str, reason: &str) -> String {
+    format!("- {system}: {reason}")
+}
+
+/// The reason of an answer that has no text.
+pub(super) fn http_status(status: u16) -> String {
+    format!("HTTP {status}")
+}
+
+pub(super) fn with_remote_error(why: &str, err: &str) -> String {
+    format!("{why}. The remotes of the directory were not read: {err}")
+}
+
+pub(super) fn with_unread_remotes(why: &str, unread: &str) -> String {
+    format!("{why}. These remotes of the directory were not read: {unread}")
+}
+
+/// The subject of a block for a tracked repository.
+pub(super) const TRACKED: &str = "This repository is tracked.";
+
+pub(super) fn remote_tracked(remote: &str) -> String {
+    format!(
+        "{remote}, a remote of this directory, is tracked. If the merge is for another repository, name it with -R owner/repo."
+    )
+}
+
+/// The block of a merge that a tracked repository blocks.
+pub(super) fn blocked(why: &str, subject: &str, next: &str) -> String {
+    format!("FidesLayer merge hook blocked this merge: {why}.\n{subject} {next}\n")
+}
+
+/// The warning of a merge that cannot be checked. The merge is allowed.
+pub(super) fn could_not_check(why: &str) -> String {
+    format!("FidesLayer merge hook could not check this merge: {why}. Allowing it.")
+}

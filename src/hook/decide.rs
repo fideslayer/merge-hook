@@ -3,7 +3,7 @@
 use gh_pr_merge_hook::{Merge, Via};
 
 use super::Guard;
-use super::error::{CheckError, FIX_THE_CAUSE};
+use super::error::{self, CheckError, FIX_THE_CAUSE};
 use super::github::{self, PrInfo};
 use super::registry;
 use super::rest;
@@ -111,9 +111,7 @@ fn verify(
     {
         // gh would merge a different commit than the one FidesLayer checked.
         let short: String = info.sha.chars().take(12).collect();
-        return Ok(Some(format!(
-            "FidesLayer merge hook blocked this merge: --match-head-commit {pinned} is not the checked commit {short}. Retry with the approved commit.\n"
-        )));
+        return Ok(Some(error::head_commit_mismatch(&pinned, &short)));
     }
     Ok(verdict)
 }
@@ -146,31 +144,26 @@ fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
         .repo_id
         .is_some_and(|id| tracked.values().any(|v| v.as_u64() == Some(id)));
     let why = match &seen.remote_error {
-        Some(err) => format!("{why}. The remotes of the directory were not read: {err}"),
-        None => why.to_owned(),
+        Some(err) => error::with_remote_error(&why, err),
+        None => why,
     };
     let why = if seen.remotes.unread.is_empty() {
         why
     } else {
-        let unread = seen.remotes.unread.join(", ");
-        format!("{why}. These remotes of the directory were not read: {unread}")
+        error::with_unread_remotes(&why, &seen.remotes.unread.join(", "))
     };
     let subject = if by_name || by_id {
-        Some("This repository is tracked.".to_owned())
+        Some(error::TRACKED.to_owned())
     } else {
-        seen.remotes.slugs.iter().find(|r| is_tracked(r)).map(|remote| {
-            format!(
-                "{remote}, a remote of this directory, is tracked. If the merge is for another repository, name it with -R owner/repo."
-            )
-        })
+        seen.remotes
+            .slugs
+            .iter()
+            .find(|r| is_tracked(r))
+            .map(|remote| error::remote_tracked(remote))
     };
     if let Some(subject) = subject {
-        Outcome::Block(format!(
-            "FidesLayer merge hook blocked this merge: {why}.\n{subject} {next}\n"
-        ))
+        Outcome::Block(error::blocked(&why, &subject, next))
     } else {
-        Outcome::Warn(format!(
-            "FidesLayer merge hook could not check this merge: {why}. Allowing it."
-        ))
+        Outcome::Warn(error::could_not_check(&why))
     }
 }
