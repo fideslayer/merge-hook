@@ -117,8 +117,10 @@ fn verify(
         return Err(CheckError::UnknownMcpTarget.into());
     }
     // An MCP call names its repository and pull request. The working directory does not apply.
+    // An unnamed call already read its directory above: reuse it.
     let dir = match merge.via {
         Via::Mcp => None,
+        _ if !named => seen.dir.clone(),
         _ => target::merge_dir(cwd, command, merge.cd.as_deref()),
     };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {

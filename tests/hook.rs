@@ -505,6 +505,13 @@ fn the_placeholder_with_gh_repo_looks_up_that_repository() {
     let command = "GH_REPO=other/repo gh api -X PUT repos/{owner}/{repo}/pulls/5/merge";
     let out = answer(&home, &gh, command, "/work");
     assert!(gh.call_count() > 0);
+    let looked_up = gh
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(args, _)| args.iter().any(|a| a.contains("other/repo")));
+    assert!(looked_up, "lookup did not name other/repo");
     assert!(warning(&out).contains("cannot reach FidesLayer"), "{out}");
 }
 
