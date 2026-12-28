@@ -24,7 +24,10 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
     }
     let systems = match reply.body.get("systems") {
         Some(Value::Array(list)) if reply.status == 200 => list,
-        _ => return Err(CheckError::RegistryStatus(reply.status).into()),
+        _ => {
+            let text = reply.body.get("error").map(text);
+            return Err(CheckError::RegistryStatus(reply.status, text).into());
+        }
     };
     if systems.is_empty() {
         return Ok(None);
@@ -87,7 +90,7 @@ fn validation(
         .body
         .get("error")
         .or_else(|| answer.body.get("status"))
-        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+        .map(text)
         .unwrap_or_else(|| format!("HTTP {}", answer.status));
     let name = system
         .get("name")
@@ -95,6 +98,13 @@ fn validation(
         .filter(|n| !n.is_empty())
         .unwrap_or("unnamed System");
     Ok(Some(format!("- {name}: {reason}")))
+}
+
+/// A JSON string as it is; any other value as JSON.
+fn text(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
 }
 
 /// `base/api/v1/<segments>`, with each segment percent-encoded.

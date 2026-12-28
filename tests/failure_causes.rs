@@ -1,0 +1,64 @@
+//! Each failure names its cause and its next step. Fake registry, fake `gh`, no network.
+
+mod support;
+
+use std::sync::Arc;
+
+use merge_hook::hook::{self, Guard};
+use merge_hook::store;
+use serde_json::{Value, json};
+use support::*;
+
+const MERGE: &str = "gh pr merge 5 -R acme/api";
+
+/// Fake registry whose systems lookup answers `status` with `body`.
+fn systems_answer(status: u16, body: Value) -> Fake {
+    let handler: Handler = Arc::new(move |req: &Req| match req.path.as_str() {
+        "/api/v1/github-repositories/42/systems" => (status, body.clone()),
+        _ => (404, json!({ "error": "not_found" })),
+    });
+    serve(handler)
+}
+
+/// Run the hook on one Bash command and return what it printed.
+fn answer(home: &Home, gh: &FakeGh, command: &str, cwd: &str) -> String {
+    let guard = Guard {
+        config: &home.config,
+        gh,
+        tokens: &home.tokens,
+    };
+    let mut out = Vec::new();
+    let _ = hook::run(bash_event(command, cwd).as_bytes(), &mut out, &guard);
+    String::from_utf8(out).unwrap()
+}
+
+fn denied(out: &str) -> bool {
+    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
+    value["hookSpecificOutput"]["permissionDecision"] == "deny"
+}
+
+fn gh_for_5() -> FakeGh {
+    FakeGh::new(&[("5", "abc123def456789")], 42)
+}
+
+#[test]
+fn registry_403_names_its_text_and_the_next_step() {
+    let fake = systems_answer(403, json!({ "error": "forbidden_for_user" }));
+    let home = home(&fake.url);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("forbidden_for_user"), "{out}");
+    assert!(out.contains("Check your FidesLayer access"), "{out}");
+    assert!(out.contains("Fix the cause"), "{out}");
+}
+
+#[test]
+fn registry_error_that_is_not_text_is_shown_as_json() {
+    let fake = systems_answer(403, json!({ "error": { "code": 7 } }));
+    let home = home(&fake.url);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains(r#"({\"code\":7})"#), "{out}");
+}

@@ -44,7 +44,8 @@ pub enum CheckError {
     BadSavePath(&'static str),
     Token(String),
     SignInRefused(String),
-    RegistryStatus(u16),
+    /// The status of the systems lookup, and the `error` text of its answer.
+    RegistryStatus(u16, Option<String>),
     RegistryUrl,
     /// The pull request lookup gave something that is not a list.
     NotAList(String),
@@ -116,7 +117,16 @@ impl fmt::Display for CheckError {
             Self::BadSavePath(what) => write!(f, "{what}"),
             Self::Token(why) => write!(f, "{why}"),
             Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
-            Self::RegistryStatus(status) => write!(f, "systems lookup returned HTTP {status}"),
+            Self::RegistryStatus(status, text) if *status >= 500 => write!(
+                f,
+                "FidesLayer failed: its systems lookup returned HTTP {status}{}",
+                with_text(text.as_deref())
+            ),
+            Self::RegistryStatus(status, text) => write!(
+                f,
+                "the systems lookup returned HTTP {status}{}. Check your FidesLayer access and the registry URL",
+                with_text(text.as_deref())
+            ),
             Self::RegistryUrl => write!(f, "registry URL cannot have a path"),
             Self::NotAList(path) => write!(f, "gh api {path} gave no list"),
             Self::GraphqlRefused => {
@@ -147,6 +157,14 @@ impl fmt::Display for CheckError {
                 write!(f, "{head} has more than one open pull request. {NAME_IT}")
             }
         }
+    }
+}
+
+/// The registry's text in parentheses, or nothing when it gave none.
+fn with_text(text: Option<&str>) -> String {
+    match text {
+        Some(text) if !text.is_empty() => format!(" ({text})"),
+        _ => String::new(),
     }
 }
 
