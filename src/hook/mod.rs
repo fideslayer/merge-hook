@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::TokenSource;
 use crate::config::Config;
+use crate::http;
 use decide::Outcome;
 use github::Gh;
 
@@ -81,7 +82,7 @@ pub fn run(mut input: impl Read, mut out: impl Write, guard: &Guard) -> ExitCode
         Ok(()) => ExitCode::SUCCESS,
         Err(cause) => {
             let error = HookError::Respond(cause);
-            eprintln!("merge-hook: {error}");
+            eprintln!("merge-hook: {error} (trace code: {})", http::trace_id());
             ExitCode::from(2)
         }
     }
@@ -91,6 +92,6 @@ pub fn run(mut input: impl Read, mut out: impl Write, guard: &Guard) -> ExitCode
 /// input that may be a merge blocks, in any letter case.
 fn unreadable(raw: &[u8], cause: String) -> ExitCode {
     let error = HookError::unreadable(&raw.to_ascii_lowercase(), cause);
-    eprintln!("merge-hook: {error}");
+    eprintln!("merge-hook: {error} (trace code: {})", http::trace_id());
     ExitCode::from(if error.blocks() { 2 } else { 0 })
 }

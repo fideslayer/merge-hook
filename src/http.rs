@@ -1,5 +1,8 @@
 //! The HTTP GET to the registry. Every call has a timeout.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -9,6 +12,18 @@ use ureq::tls::{RootCerts, TlsConfig};
 use crate::hook::error::CheckError;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+
+static TRACE_ID: OnceLock<String> = OnceLock::new();
+
+/// RandomState has random keys, and an id of all zeros is not valid.
+fn random() -> u64 {
+    RandomState::new().build_hasher().finish() | 1
+}
+
+/// The trace id of this process: 32 lowercase hex characters.
+pub fn trace_id() -> &'static str {
+    TRACE_ID.get_or_init(|| format!("{:016x}{:016x}", random(), random()))
+}
 
 /// A HTTP answer. A body that is not a JSON object reads as empty.
 #[derive(Debug)]
@@ -30,7 +45,10 @@ pub fn get(url: &str, bearer: Option<&str>) -> Result<Reply> {
         )
         .build();
     let agent = ureq::Agent::new_with_config(config);
-    let mut request = agent.get(url);
+    let mut request = agent.get(url).header(
+        "traceparent",
+        &format!("00-{}-{:016x}-01", trace_id(), random()),
+    );
     if let Some(token) = bearer {
         request = request.header("Authorization", &format!("Bearer {token}"));
     }

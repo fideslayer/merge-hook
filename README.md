@@ -63,6 +63,8 @@ visible warning.
 
 The library never prints a token. Each call has a timeout of 15 seconds.
 
+Each block and warning ends with a trace code. Give it to FidesLayer support, so they can find the call in the registry logs. A code that is already in the TokenSource error text is kept.
+
 ## Known gaps
 
 - Only Bash commands and MCP tools named `*merge_pull_request` or
