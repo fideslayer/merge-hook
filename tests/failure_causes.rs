@@ -4,11 +4,14 @@ mod support;
 
 use std::sync::Arc;
 
+use merge_hook::TokenSource;
+use merge_hook::hook::error::CheckError;
 use merge_hook::hook::{self, Guard};
 use merge_hook::store;
 use serde_json::{Value, json};
 use support::*;
 
+const BAD_BASE: &str = "http://127.0.0.1:1";
 const MERGE: &str = "gh pr merge 5 -R acme/api";
 
 /// Fake registry whose systems lookup answers `status` with `body`.
@@ -37,8 +40,48 @@ fn denied(out: &str) -> bool {
     value["hookSpecificOutput"]["permissionDecision"] == "deny"
 }
 
+fn warning(out: &str) -> String {
+    let value: Value = serde_json::from_str(out).expect("hook output is JSON");
+    value["systemMessage"]
+        .as_str()
+        .expect("systemMessage")
+        .to_owned()
+}
+
 fn gh_for_5() -> FakeGh {
     FakeGh::new(&[("5", "abc123def456789")], 42)
+}
+
+/// A token source that fails with an error that has a cause.
+struct NoToken;
+
+impl TokenSource for NoToken {
+    fn token(&self) -> anyhow::Result<String> {
+        Err(anyhow::anyhow!("signed out, run `test sign-in`"))
+    }
+}
+
+#[test]
+fn token_error_is_the_source_of_check_error_token() {
+    let err = CheckError::Token(anyhow::anyhow!("signed out"));
+    let cause = std::error::Error::source(&err).expect("a cause");
+    assert_eq!(cause.to_string(), "signed out");
+}
+
+#[test]
+fn token_cause_is_shown_once() {
+    let home = home(BAD_BASE);
+    let gh = gh_for_5();
+    let guard = Guard {
+        config: &home.config,
+        gh: &gh,
+        tokens: &NoToken,
+    };
+    let mut out = Vec::new();
+    let _ = hook::run(bash_event(MERGE, "/work").as_bytes(), &mut out, &guard);
+    let text = warning(&String::from_utf8(out).unwrap());
+    assert!(text.contains("cannot get a FidesLayer token"), "{text}");
+    assert_eq!(text.matches("signed out").count(), 1, "{text}");
 }
 
 #[test]

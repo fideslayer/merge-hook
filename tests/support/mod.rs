@@ -97,8 +97,8 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<Req> {
 pub struct Tokens(pub Result<String, String>);
 
 impl TokenSource for Tokens {
-    fn token(&self) -> Result<String, String> {
-        self.0.clone()
+    fn token(&self) -> anyhow::Result<String> {
+        self.0.clone().map_err(anyhow::Error::msg)
     }
 }
 

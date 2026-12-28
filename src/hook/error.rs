@@ -42,7 +42,8 @@ pub enum CheckError {
     RegistryAnswer(ureq::Error),
     /// A file to save has no folder or no name.
     BadSavePath(&'static str),
-    Token(String),
+    /// The token source gave no token. Its error is the cause.
+    Token(anyhow::Error),
     SignInRefused(String),
     /// The status of the systems lookup, and the `error` text of its answer.
     RegistryStatus(u16, Option<String>),
@@ -115,7 +116,7 @@ impl fmt::Display for CheckError {
             Self::RegistryUnreachable(_) => write!(f, "cannot reach FidesLayer"),
             Self::RegistryAnswer(_) => write!(f, "cannot read FidesLayer's answer"),
             Self::BadSavePath(what) => write!(f, "{what}"),
-            Self::Token(why) => write!(f, "{why}"),
+            Self::Token(_) => write!(f, "cannot get a FidesLayer token"),
             Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
             Self::RegistryStatus(status, text) if *status >= 500 => write!(
                 f,
@@ -186,7 +187,7 @@ fn with_text(text: Option<&str>) -> String {
 impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Read(_, cause) => Some(cause.as_ref()),
+            Self::Read(_, cause) | Self::Token(cause) => Some(cause.as_ref()),
             Self::BadJson(_, cause) => Some(cause),
             Self::RegistryUnreachable(cause) | Self::RegistryAnswer(cause) => Some(cause),
             _ => None,

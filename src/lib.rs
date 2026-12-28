@@ -13,9 +13,9 @@ pub mod store;
 mod config;
 pub use config::Config;
 
-/// Supplies the FidesLayer access token. `Err` text is shown to the user.
+/// Supplies the FidesLayer access token. The `Err` names the cause; the hook shows it.
 pub trait TokenSource {
-    fn token(&self) -> Result<String, String>;
+    fn token(&self) -> anyhow::Result<String>;
 }
 
 /// Read one agent hook event from stdin, check its merges, write the decision to stdout.
