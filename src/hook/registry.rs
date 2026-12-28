@@ -82,6 +82,9 @@ fn validation(
     if answer.status == 401 {
         return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
     }
+    if answer.status >= 500 {
+        return Err(CheckError::RegistryStatus(answer.status, None).into());
+    }
     if answer.status == 200 && answer.body.get("status").and_then(Value::as_str) == Some("approved")
     {
         return Ok(None);

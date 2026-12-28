@@ -130,6 +130,10 @@ impl fmt::Display for CheckError {
                 "FidesLayer failed: its systems lookup returned HTTP {status}{}",
                 with_text(text.as_deref())
             ),
+            Self::RegistryStatus(200, _) => write!(
+                f,
+                "the systems lookup returned HTTP 200 with no list of Systems. Check the registry URL"
+            ),
             Self::RegistryStatus(status, text) => write!(
                 f,
                 "the systems lookup returned HTTP {status}{}. Check your FidesLayer access and the registry URL",
