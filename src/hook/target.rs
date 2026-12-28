@@ -22,20 +22,23 @@ static QUOTED_FLAG: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The repository a `GH_REPO=...` prefix names, when it is a plain value and the command is one simple call.
-pub fn placeholder_gh_repo(command: &str) -> Option<String> {
+pub fn placeholder_gh_repo(command: &str) -> anyhow::Result<Option<String>> {
     if command.contains([';', '&', '|', '(', ')', '<', '>', '\n']) {
-        return None;
+        return Ok(None);
     }
-    let raw = &GH_REPO_WORD.captures(command)?[1];
+    let Some(caps) = GH_REPO_WORD.captures(command) else {
+        return Ok(None);
+    };
+    let raw = &caps[1];
     let value = raw.trim_matches(['"', '\'']);
     let plain = !value.is_empty()
         && value
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_./:".contains(c));
     if !plain {
-        return None;
+        return Ok(None);
     }
-    rest::slug(value).ok()
+    rest::slug(value).map(Some)
 }
 
 /// `cwd` is the event's directory. `cd` is the library's directory before the
@@ -140,11 +143,11 @@ mod tests {
     #[test]
     fn gh_repo_prefix_names_its_repository() {
         assert_eq!(
-            placeholder_gh_repo("GH_REPO=acme/api gh api -X PUT x"),
+            placeholder_gh_repo("GH_REPO=acme/api gh api -X PUT x").unwrap(),
             Some("acme/api".to_owned())
         );
         assert_eq!(
-            placeholder_gh_repo("GH_REPO=github.com/acme/api gh api"),
+            placeholder_gh_repo("GH_REPO=github.com/acme/api gh api").unwrap(),
             Some("acme/api".to_owned())
         );
     }
@@ -157,7 +160,7 @@ mod tests {
             "export GH_REPO=acme/api",
             "echo $GH_REPO; gh api x",
         ] {
-            assert_eq!(placeholder_gh_repo(command), None, "{command}");
+            assert_eq!(placeholder_gh_repo(command).unwrap(), None, "{command}");
         }
     }
 

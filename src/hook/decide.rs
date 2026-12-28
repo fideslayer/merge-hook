@@ -68,7 +68,12 @@ fn verify(
     // A call that names no repository still runs in one: keep its directory, so
     // a failed lookup can tell that it is tracked.
     // A URL names its repository, also one of another host. GH_REPO names one too.
-    let gh_repo = target::placeholder_gh_repo(command);
+    // GraphQL takes its repository from the query, not from GH_REPO.
+    let gh_repo = if merge.via == Via::GraphQl {
+        None
+    } else {
+        target::placeholder_gh_repo(command)?
+    };
     let named = merge.repo.as_deref().is_some_and(|r| r != "{owner}/{repo}")
         || merge.pr.as_deref().is_some_and(|pr| pr.contains("://"))
         || gh_repo.is_some();
