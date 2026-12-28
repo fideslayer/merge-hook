@@ -61,7 +61,10 @@ System (`~/.fideslayer/tracked.json`). When the command names no repository,
 the GitHub remotes of its directory count as that repository, once the lookup
 of the pull request fails. A plain `GH_REPO=owner/name` in the command names the
 repository instead. An SSH host alias counts, as `ssh -G` resolves it. A remote
-that is not read is named in the message. Otherwise the merge is allowed with a
+that is not read is named in the message. A `GH_REPO` the hook cannot read (for
+example `export GH_REPO=owner/name`) is not replaced by the directory's
+remotes: gh would merge in that repository. The merge is then allowed with a
+visible warning that names `GH_REPO`. Otherwise the merge is allowed with a
 visible warning.
 
 The library never prints a token. Each call has a timeout of 15 seconds.
