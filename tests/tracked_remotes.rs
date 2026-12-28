@@ -148,3 +148,62 @@ fn www_github_com_remote_of_a_tracked_repository_blocks() {
     let out = answer(&home, &FakeGh::new(&[], 42), "gh pr merge 5", cwd);
     assert!(denied(&out), "{out}");
 }
+
+#[test]
+fn unread_gh_repo_in_a_chain_is_not_looked_up_in_the_directory() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = clone_with(&[("origin", "git@github.com:other/x.git")]);
+    let cwd = repo.path().to_str().unwrap();
+    let gh = FakeGh::new(&[("5", "abc123def456789")], 7);
+    let out = answer(&home, &gh, "GH_REPO=acme/api gh pr merge 5 && echo ok", cwd);
+    assert_eq!(gh.call_count(), 0, "{out}");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("This repository is tracked"), "{out}");
+}
+
+#[test]
+fn unread_gh_repo_exported_is_not_looked_up_in_the_directory() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = clone_with(&[("origin", "git@github.com:other/x.git")]);
+    let cwd = repo.path().to_str().unwrap();
+    let gh = FakeGh::new(&[("5", "abc123def456789")], 7);
+    let out = answer(&home, &gh, "export GH_REPO=acme/api; gh pr merge 5", cwd);
+    assert_eq!(gh.call_count(), 0, "{out}");
+    assert!(!denied(&out), "{out}");
+    assert!(
+        warning(&out).contains("cannot tell which repository GH_REPO names"),
+        "{out}"
+    );
+}
+
+#[test]
+fn unread_gh_repo_after_a_cd_is_not_looked_up_in_the_directory() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = clone_with(&[("origin", "git@github.com:other/x.git")]);
+    let cwd = repo.path().to_str().unwrap();
+    let gh = FakeGh::new(&[("5", "abc123def456789")], 7);
+    let command = format!("cd {cwd} && GH_REPO=acme/api gh pr merge 5");
+    let out = answer(&home, &gh, &command, cwd);
+    assert_eq!(gh.call_count(), 0, "{out}");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("This repository is tracked"), "{out}");
+}
+
+#[test]
+fn graphql_merge_with_gh_repo_reports_the_missing_target() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let repo = clone_with(&[("origin", "git@github.com:other/x.git")]);
+    let cwd = repo.path().to_str().unwrap();
+    let gh = FakeGh::new(&[], 7);
+    let command = r#"GH_REPO=acme/api gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'"#;
+    let out = answer(&home, &gh, command, cwd);
+    assert_eq!(gh.call_count(), 0, "{out}");
+    assert!(
+        warning(&out).contains("cannot tell which pull request the GraphQL merge targets"),
+        "{out}"
+    );
+}

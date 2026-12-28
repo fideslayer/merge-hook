@@ -72,7 +72,7 @@ fn verify(
     let gh_repo = if merge.via == Via::GraphQl {
         None
     } else {
-        target::placeholder_gh_repo(command)?
+        target::gh_repo_prefix(command)?
     };
     let named = merge.repo.as_deref().is_some_and(|r| r != "{owner}/{repo}")
         || merge.pr.as_deref().is_some_and(|pr| pr.contains("://"))
@@ -82,7 +82,7 @@ fn verify(
     }
     if merge.repo.as_deref() == Some("{owner}/{repo}") {
         seen.api_call = true;
-        match gh_repo {
+        match gh_repo.clone() {
             Some(repo) => merge.repo = Some(repo),
             // A GH_REPO the hook cannot read: a lookup would fill the placeholder from the directory.
             None if command.contains("GH_REPO") => {
@@ -125,6 +125,10 @@ fn verify(
     };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
         return Err(CheckError::UnknownDirectory.into());
+    }
+    // gh reads GH_REPO, which the hook could not read: the directory's pull request is not the one merged.
+    if merge.via != Via::GraphQl && gh_repo.is_none() && command.contains("GH_REPO") {
+        return Err(CheckError::UnknownRepository.into());
     }
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());

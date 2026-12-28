@@ -22,7 +22,7 @@ static QUOTED_FLAG: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The repository a `GH_REPO=...` prefix names, when it is a plain value and the command is one simple call.
-pub fn placeholder_gh_repo(command: &str) -> anyhow::Result<Option<String>> {
+pub fn gh_repo_prefix(command: &str) -> anyhow::Result<Option<String>> {
     if command.contains([';', '&', '|', '(', ')', '<', '>', '\n']) {
         return Ok(None);
     }
@@ -143,11 +143,11 @@ mod tests {
     #[test]
     fn gh_repo_prefix_names_its_repository() {
         assert_eq!(
-            placeholder_gh_repo("GH_REPO=acme/api gh api -X PUT x").unwrap(),
+            gh_repo_prefix("GH_REPO=acme/api gh api -X PUT x").unwrap(),
             Some("acme/api".to_owned())
         );
         assert_eq!(
-            placeholder_gh_repo("GH_REPO=github.com/acme/api gh api").unwrap(),
+            gh_repo_prefix("GH_REPO=github.com/acme/api gh api").unwrap(),
             Some("acme/api".to_owned())
         );
     }
@@ -160,7 +160,7 @@ mod tests {
             "export GH_REPO=acme/api",
             "echo $GH_REPO; gh api x",
         ] {
-            assert_eq!(placeholder_gh_repo(command).unwrap(), None, "{command}");
+            assert_eq!(gh_repo_prefix(command).unwrap(), None, "{command}");
         }
     }
 
