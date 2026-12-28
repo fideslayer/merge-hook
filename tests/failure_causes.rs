@@ -172,13 +172,13 @@ fn token_cause_is_shown_once() {
 }
 
 #[test]
-fn registry_403_names_its_text_and_the_next_step() {
+fn registry_403_hides_its_text_and_names_the_next_step() {
     let fake = systems_answer(403, json!({ "error": "forbidden_for_user" }));
     let home = home(&fake.url);
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
     let out = answer(&home, &gh_for_5(), MERGE, "/work");
     assert!(denied(&out), "{out}");
-    assert!(out.contains("forbidden_for_user"), "{out}");
+    assert!(!out.contains("forbidden_for_user"), "{out}");
     assert!(out.contains("Check your FidesLayer access"), "{out}");
     assert!(out.contains("Fix the cause"), "{out}");
 }
@@ -190,17 +190,7 @@ fn registry_503_blames_the_registry_and_has_no_fix_the_cause() {
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
     let out = answer(&home, &gh_for_5(), MERGE, "/work");
     assert!(denied(&out), "{out}");
-    assert!(out.contains("down_for_maintenance"), "{out}");
+    assert!(!out.contains("down_for_maintenance"), "{out}");
     assert!(out.contains("side of FidesLayer"), "{out}");
     assert!(!out.contains("Fix the cause"), "{out}");
-}
-
-#[test]
-fn registry_error_that_is_not_text_is_shown_as_json() {
-    let fake = systems_answer(403, json!({ "error": { "code": 7 } }));
-    let home = home(&fake.url);
-    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
-    let out = answer(&home, &gh_for_5(), MERGE, "/work");
-    assert!(denied(&out), "{out}");
-    assert!(out.contains(r#"({\"code\":7})"#), "{out}");
 }

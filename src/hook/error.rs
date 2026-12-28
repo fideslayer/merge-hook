@@ -20,7 +20,19 @@ pub enum CheckError {
     GhTimedOut(String),
     GhNotSignedIn,
     /// What `gh` wrote to stderr, or its exit code.
-    GhFailed(String),
+    /// `gh` wrote this to its error output.
+    GhStderr(String),
+    /// `gh` exited with this code and no error output.
+    GhExit(i32),
+    /// `gh` failed with no code and no error output.
+    GhSilent,
+    /// `git` failed; `stderr` is its own words.
+    GitFailed {
+        command: String,
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
+    NoDirectory,
     NoHeadCommit,
     NoPrUrl,
     UnexpectedPrUrl,
@@ -49,7 +61,7 @@ pub enum CheckError {
     Token(TokenError),
     SignInRefused(String),
     /// The status of the systems lookup, and the `error` text of its answer.
-    RegistryStatus(u16, Option<String>),
+    RegistryStatus(u16),
     RegistryUrl,
     /// The pull request lookup gave something that is not a list.
     NotAList(String),
@@ -60,9 +72,9 @@ pub enum CheckError {
     /// `-R` names a host other than github.com.
     OtherHost(String),
     /// The pull request of the current branch cannot be told.
-    NoBranch(String),
+    NoBranch(Box<CheckError>),
     /// The remotes of the directory cannot be listed.
-    Remotes(String),
+    Remotes(Box<CheckError>),
     BadRemoteUrl(url::ParseError),
     NotGithubUrl,
     NotGithubHost(String),
@@ -95,7 +107,15 @@ impl fmt::Display for CheckError {
             Self::GhSpawn(cause) => write!(f, "cannot run gh: {cause}"),
             Self::GhTimedOut(command) => write!(f, "gh {command} timed out"),
             Self::GhNotSignedIn => write!(f, "gh is not signed in. Run `gh auth login`."),
-            Self::GhFailed(why) => write!(f, "{why}"),
+            Self::GhStderr(text) => write!(f, "{text}"),
+            Self::GhExit(code) => write!(f, "gh failed with exit code {code}."),
+            Self::GhSilent => write!(f, "gh failed."),
+            Self::GitFailed {
+                command,
+                status,
+                stderr,
+            } => write!(f, "git {command} failed, {status}: {stderr}"),
+            Self::NoDirectory => write!(f, "no directory"),
             Self::NoHeadCommit => write!(f, "the pull request has no head commit"),
             Self::NoPrUrl => write!(f, "the pull request has no URL"),
             Self::UnexpectedPrUrl => write!(f, "unexpected pull request URL"),
@@ -125,19 +145,17 @@ impl fmt::Display for CheckError {
             Self::BadSavePath(what) => write!(f, "{what}"),
             Self::Token(_) => write!(f, "cannot get a FidesLayer token"),
             Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
-            Self::RegistryStatus(status, text) if *status >= 500 => write!(
+            Self::RegistryStatus(status) if *status >= 500 => write!(
                 f,
-                "FidesLayer failed: its systems lookup returned HTTP {status}{}",
-                with_text(text.as_deref())
+                "FidesLayer failed: its systems lookup returned HTTP {status}"
             ),
-            Self::RegistryStatus(200, _) => write!(
+            Self::RegistryStatus(200) => write!(
                 f,
                 "the systems lookup returned HTTP 200 with no list of Systems. Check the registry URL"
             ),
-            Self::RegistryStatus(status, text) => write!(
+            Self::RegistryStatus(status) => write!(
                 f,
-                "the systems lookup returned HTTP {status}{}. Check your FidesLayer access and the registry URL",
-                with_text(text.as_deref())
+                "the systems lookup returned HTTP {status}. Check your FidesLayer access and the registry URL"
             ),
             Self::RegistryUrl => write!(f, "registry URL cannot have a path"),
             Self::NotAList(path) => write!(f, "gh api {path} gave no list"),
@@ -184,7 +202,7 @@ impl CheckError {
     /// The last sentence of the block for this failure.
     pub(super) fn next_step(&self) -> &'static str {
         match self {
-            Self::RegistryStatus(status, _) if *status >= 500 => {
+            Self::RegistryStatus(status) if *status >= 500 => {
                 "The fault is on the side of FidesLayer. Retry later."
             }
             _ => FIX_THE_CAUSE,
@@ -193,13 +211,6 @@ impl CheckError {
 }
 
 /// The registry's text in parentheses, or nothing when it gave none.
-fn with_text(text: Option<&str>) -> String {
-    match text {
-        Some(text) if !text.is_empty() => format!(" ({text})"),
-        _ => String::new(),
-    }
-}
-
 impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

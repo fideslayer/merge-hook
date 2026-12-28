@@ -25,8 +25,7 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
     let systems = match reply.body.get("systems") {
         Some(Value::Array(list)) if reply.status == 200 => list,
         _ => {
-            let text = reply.body.get("error").map(text);
-            return Err(CheckError::RegistryStatus(reply.status, text).into());
+            return Err(CheckError::RegistryStatus(reply.status).into());
         }
     };
     if systems.is_empty() {
@@ -83,7 +82,7 @@ fn validation(
         return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
     }
     if answer.status >= 500 {
-        return Err(CheckError::RegistryStatus(answer.status, None).into());
+        return Err(CheckError::RegistryStatus(answer.status).into());
     }
     if answer.status == 200 && answer.body.get("status").and_then(Value::as_str) == Some("approved")
     {
