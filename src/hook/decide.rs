@@ -3,7 +3,7 @@
 use gh_pr_merge_hook::{Merge, Via};
 
 use super::Guard;
-use super::error::CheckError;
+use super::error::{CheckError, FIX_THE_CAUSE};
 use super::github::{self, PrInfo};
 use super::registry;
 use super::rest;
@@ -34,7 +34,7 @@ pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> 
     match verify(guard, merge, cwd, command, &mut seen) {
         Ok(None) => Outcome::Allow,
         Ok(Some(message)) => Outcome::Block(message),
-        Err(err) => unverified(guard.config, &seen, &format!("{err:#}")),
+        Err(err) => unverified(guard.config, &seen, &err),
     }
 }
 
@@ -133,7 +133,11 @@ fn pinned_head(args: &[String]) -> Option<String> {
 }
 
 /// Block when the repository is tracked. Otherwise allow with a visible warning.
-fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
+fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
+    let next = err
+        .downcast_ref::<CheckError>()
+        .map_or(FIX_THE_CAUSE, CheckError::next_step);
+    let why = format!("{err:#}");
     let tracked = store::tracked(config);
     // GitHub names ignore letter case.
     let is_tracked = |repo: &String| tracked.keys().any(|key| key.eq_ignore_ascii_case(repo));
@@ -162,7 +166,7 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     };
     if let Some(subject) = subject {
         Outcome::Block(format!(
-            "FidesLayer merge hook blocked this merge: {why}.\n{subject} Fix the cause, then retry.\n"
+            "FidesLayer merge hook blocked this merge: {why}.\n{subject} {next}\n"
         ))
     } else {
         Outcome::Warn(format!(

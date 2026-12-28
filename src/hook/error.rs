@@ -160,6 +160,21 @@ impl fmt::Display for CheckError {
     }
 }
 
+/// The next step of a block that has no more specific one.
+pub(super) const FIX_THE_CAUSE: &str = "Fix the cause, then retry.";
+
+impl CheckError {
+    /// The last sentence of the block for this failure.
+    pub(super) fn next_step(&self) -> &'static str {
+        match self {
+            Self::RegistryStatus(status, _) if *status >= 500 => {
+                "The fault is on the side of FidesLayer. Retry later."
+            }
+            _ => FIX_THE_CAUSE,
+        }
+    }
+}
+
 /// The registry's text in parentheses, or nothing when it gave none.
 fn with_text(text: Option<&str>) -> String {
     match text {

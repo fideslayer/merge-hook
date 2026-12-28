@@ -54,6 +54,18 @@ fn registry_403_names_its_text_and_the_next_step() {
 }
 
 #[test]
+fn registry_503_blames_the_registry_and_has_no_fix_the_cause() {
+    let fake = systems_answer(503, json!({ "error": "down_for_maintenance" }));
+    let home = home(&fake.url);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("down_for_maintenance"), "{out}");
+    assert!(out.contains("side of FidesLayer"), "{out}");
+    assert!(!out.contains("Fix the cause"), "{out}");
+}
+
+#[test]
 fn registry_error_that_is_not_text_is_shown_as_json() {
     let fake = systems_answer(403, json!({ "error": { "code": 7 } }));
     let home = home(&fake.url);
