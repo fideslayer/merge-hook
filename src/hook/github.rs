@@ -47,6 +47,7 @@ impl Gh for Cli {
         // `as_os_str`: duct turns a relative `PathBuf` into `./gh`, which skips `PATH`.
         let mut cmd = duct::cmd(self.program.as_os_str(), args);
         if let Some(dir) = dir {
+            // A missing directory makes spawn fail with NotFound, like a missing gh.
             if !dir.is_dir() {
                 return Err(CheckError::GhNoDirectory(dir.display().to_string()).into());
             }
@@ -87,19 +88,19 @@ impl Gh for Cli {
     }
 }
 
-/// Run `cmd` to its end. `None` when it takes too long. Both pipes are read
-/// while it runs: a large answer would otherwise fill one and stall it.
 /// Runs `cmd` and captures its output. `None` means the time limit passed, either
 /// before the program exited or before every holder of its output pipes closed them.
 pub(super) fn finish(cmd: Expression) -> std::io::Result<Option<Output>> {
     let handle = cmd.stdout_capture().stderr_capture().unchecked().start()?;
     let output = handle.wait_timeout(CALL_TIMEOUT)?.cloned();
     if output.is_none() {
-        handle.kill()?;
+        // Ignored, as before: the child may already have exited.
+        let _ = handle.kill();
     }
     Ok(output)
 }
 
+/// The pull request a merge targets, with the commit and repository id.
 #[derive(Debug, Clone)]
 pub struct PrInfo {
     pub repo: String,
