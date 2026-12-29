@@ -67,20 +67,25 @@ pub fn merge_dir(cwd: Option<&str>, command: &str, cd: Option<&str>) -> Option<P
 /// The command with each quoted flag value blanked, so its words are not a
 /// directory change. Only when the command has no other quote, and the value
 /// holds no `$`, backtick or `\`: then the quotes match the shell's exactly.
-/// Only a `gh` call: `watch -t "cd x && ..."` runs its quoted value as a script.
+/// Only one `gh` call: `watch -t "cd x && ..."` runs its quoted value as a script,
+/// and a chain (`gh a && watch -t "cd x ..."`) can run a directory change too.
 fn without_flag_values(command: &str) -> Cow<'_, str> {
     let quotes = command.matches(['"', '\'']).count();
     if quotes != 2 || command.contains('\\') || !GH_FIRST.is_match(command) {
         return Cow::Borrowed(command);
     }
-    QUOTED_FLAG.replace_all(command, |caps: &regex::Captures| {
+    let blanked = QUOTED_FLAG.replace_all(command, |caps: &regex::Captures| {
         let value = &caps[1];
         if value.contains(['$', '`']) {
             caps[0].to_owned()
         } else {
             " ".to_owned()
         }
-    })
+    });
+    if blanked.contains([';', '&', '|', '(', ')', '<', '>', '\n', '`']) {
+        return Cow::Borrowed(command);
+    }
+    blanked
 }
 
 fn simple(command: &str) -> bool {
@@ -185,9 +190,25 @@ mod tests {
     }
 
     #[test]
+    fn chained_wrapper_quoted_cd_is_a_directory_change() {
+        for sep in [" && ", " ; ", " | ", " || ", " & ", "\n"] {
+            let command = format!("gh auth status{sep}watch -t \"cd /x && gh pr merge 5\"");
+            assert_eq!(
+                merge_dir(Some("/work"), &command, Some("/x")),
+                Some(PathBuf::from("/x")),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
     fn quoted_flag_of_a_wrapper_is_a_directory_change() {
         assert_eq!(
-            merge_dir(Some("/work"), "watch -t \"cd /x && gh pr merge 5\"", Some("/x")),
+            merge_dir(
+                Some("/work"),
+                "watch -t \"cd /x && gh pr merge 5\"",
+                Some("/x")
+            ),
             Some(PathBuf::from("/x"))
         );
     }

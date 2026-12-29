@@ -225,6 +225,22 @@ fn watch_quoted_cd_is_the_merge_directory() {
 }
 
 #[test]
+fn chained_watch_quoted_cd_is_the_merge_directory() {
+    let home = home(BAD_BASE);
+    store::remember_tracked(&home.config, "acme/api", 42).unwrap();
+    let here = clone_with(&[("origin", "git@github.com:other/x.git")]);
+    let there = clone_with(&[("origin", "git@github.com:acme/api.git")]);
+    let cwd = here.path().to_str().unwrap();
+    let command = format!(
+        r#"gh auth status && watch -t "cd {} && gh pr merge 5" "#,
+        there.path().to_str().unwrap()
+    );
+    let gh = FakeGh::new(&[], 42);
+    let out = answer(&home, &gh, &command, cwd);
+    assert!(denied(&out), "{out}");
+}
+
+#[test]
 fn unread_gh_repo_with_a_tracked_remote_blocks() {
     let home = home(BAD_BASE);
     store::remember_tracked(&home.config, "acme/api", 42).unwrap();
