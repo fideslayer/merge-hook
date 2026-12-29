@@ -1,5 +1,7 @@
 //! The decision for one merge: allow, warn, or block.
 
+use std::path::PathBuf;
+
 use gh_pr_merge_hook::{Merge, Via};
 
 use super::Guard;
@@ -27,6 +29,10 @@ struct Seen {
     remotes: rest::Remotes,
     /// Why those remotes could not be listed.
     remote_error: Option<String>,
+    /// The directory the merge runs in, read for its remotes only if the lookup fails.
+    dir: Option<PathBuf>,
+    /// A REST call with a `{owner}/{repo}` placeholder: `-R` does not apply to it.
+    api_call: bool,
 }
 
 pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> Outcome {
@@ -34,7 +40,18 @@ pub fn check(guard: &Guard, merge: &Merge, cwd: Option<&str>, command: &str) -> 
     match verify(guard, merge, cwd, command, &mut seen) {
         Ok(None) => Outcome::Allow,
         Ok(Some(message)) => Outcome::Block(message),
-        Err(err) => unverified(guard.config, &seen, &format!("{err:#}")),
+        Err(err) => {
+            // Only a failed lookup leaves the repository to the directory's remotes.
+            if seen.repo_id.is_none()
+                && let Some(dir) = seen.dir.take()
+            {
+                match rest::remote_slugs(&dir) {
+                    Ok(remotes) => seen.remotes = remotes,
+                    Err(e) => seen.remote_error = Some(format!("{e:#}")),
+                }
+            }
+            unverified(guard.config, &seen, &format!("{err:#}"))
+        }
     }
 }
 
@@ -48,27 +65,36 @@ fn verify(
     // `gh api repos/{owner}/{repo}/...` means the repository of the directory:
     // `-R {owner}/{repo}` would be taken literally.
     let mut merge = merge.clone();
-    // A call that names no repository still runs in one: keep its remotes, so
+    // A call that names no repository still runs in one: keep its directory, so
     // a failed lookup can tell that it is tracked.
-    // A URL names its repository, also one of another host.
+    // A URL names its repository, also one of another host. GH_REPO names one too.
+    // GraphQL takes its repository from the query, not from GH_REPO.
+    let gh_repo = if merge.via == Via::GraphQl {
+        None
+    } else {
+        target::gh_repo_prefix(command)?
+    };
     let named = merge.repo.as_deref().is_some_and(|r| r != "{owner}/{repo}")
-        || merge.pr.as_deref().is_some_and(|pr| pr.contains("://"));
-    if !named
-        && merge.via != Via::Mcp
-        && let Some(dir) = target::merge_dir(cwd, command, merge.cd.as_deref())
-    {
-        match rest::remote_slugs(&dir) {
-            Ok(remotes) => seen.remotes = remotes,
-            Err(err) => seen.remote_error = Some(format!("{err:#}")),
-        }
+        || merge.pr.as_deref().is_some_and(|pr| pr.contains("://"))
+        || gh_repo.is_some();
+    if !named && merge.via != Via::Mcp {
+        seen.dir = target::merge_dir(cwd, command, merge.cd.as_deref());
     }
     if merge.repo.as_deref() == Some("{owner}/{repo}") {
-        // GH_REPO fills the placeholder with a repository the hook cannot read,
-        // and a lookup would fill it from the directory instead.
-        if command.contains("GH_REPO") {
-            return Err(CheckError::UnknownRepository.into());
+        seen.api_call = true;
+        match gh_repo.clone() {
+            Some(repo) => merge.repo = Some(repo),
+            // A GH_REPO the hook cannot read: a lookup would fill the placeholder from the directory.
+            None if command.contains("GH_REPO") => {
+                return Err(CheckError::UnknownRepository.into());
+            }
+            None => merge.repo = None,
         }
-        merge.repo = None;
+    } else if merge.repo.is_none()
+        && let Some(repo) = &gh_repo
+    {
+        // gh reads GH_REPO as the repository of a call that names none.
+        merge.repo = Some(repo.clone());
     }
     let merge = &merge;
     // Record the repository the call names first, so a later failure still
@@ -91,19 +117,22 @@ fn verify(
         return Err(CheckError::UnknownMcpTarget.into());
     }
     // An MCP call names its repository and pull request. The working directory does not apply.
+    // An unnamed call already read its directory above: reuse it.
     let dir = match merge.via {
         Via::Mcp => None,
+        _ if !named => seen.dir.clone(),
         _ => target::merge_dir(cwd, command, merge.cd.as_deref()),
     };
     if dir.is_none() && !(merge.repo.is_some() && merge.pr.is_some()) {
         return Err(CheckError::UnknownDirectory.into());
     }
+    // gh reads GH_REPO, which the hook could not read: the directory's pull request is not the one merged.
+    if merge.via != Via::GraphQl && gh_repo.is_none() && command.contains("GH_REPO") {
+        return Err(CheckError::UnknownRepository.into());
+    }
     let info: PrInfo = github::resolve(guard.gh, merge, dir.as_deref())?;
     seen.repo = Some(info.repo.clone());
     seen.repo_id = Some(info.repo_id);
-    // The repository is known now, so the directory no longer speaks for it.
-    seen.remotes = rest::Remotes::default();
-    seen.remote_error = None;
     let verdict = registry::check(guard.config, guard.tokens, &info)?;
     if verdict.is_none()
         && let Some(pinned) = pinned_head(&merge.args)
@@ -155,8 +184,13 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
         Some("This repository is tracked.".to_owned())
     } else {
         seen.remotes.slugs.iter().find(|r| is_tracked(r)).map(|remote| {
+            let fix = if seen.api_call {
+                "merge with gh pr merge <number> -R owner/repo instead"
+            } else {
+                "name it with -R owner/repo"
+            };
             format!(
-                "{remote}, a remote of this directory, is tracked. If the merge is for another repository, name it with -R owner/repo."
+                "{remote}, a remote of this directory, is tracked. If the merge is for another repository, {fix}."
             )
         })
     };
