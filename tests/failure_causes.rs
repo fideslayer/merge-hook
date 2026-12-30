@@ -99,7 +99,9 @@ struct NoToken;
 
 impl TokenSource for NoToken {
     fn token(&self) -> Result<String, TokenError> {
-        Err(TokenError("signed out, run `test sign-in`".into()))
+        Err(TokenError::SignedOut(
+            "signed out, run `test sign-in`".into(),
+        ))
     }
 }
 
@@ -150,7 +152,7 @@ fn missing_tracked_file_warns_and_allows_an_unreachable_repository() {
 
 #[test]
 fn token_error_is_the_source_of_check_error_token() {
-    let err = CheckError::Token(TokenError("signed out".into()));
+    let err = CheckError::Token(TokenError::SignedOut("signed out".into()));
     let cause = std::error::Error::source(&err).expect("a cause");
     assert_eq!(cause.to_string(), "signed out");
 }

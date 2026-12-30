@@ -13,13 +13,27 @@ pub mod store;
 mod config;
 pub use config::Config;
 
-/// Why the token source has no token. Its text is the cause the hook shows.
+/// Why the token source has no token. Each variant holds the cause text the hook shows.
 #[derive(Debug)]
-pub struct TokenError(pub String);
+pub enum TokenError {
+    /// No sign-in is stored.
+    SignedOut(String),
+    /// The stored sign-in has expired.
+    Expired(String),
+    /// The stored sign-in exists but cannot be read.
+    Unreadable(String),
+    /// The stored sign-in could not be renewed.
+    RenewFailed(String),
+}
 
 impl std::fmt::Display for TokenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::SignedOut(text)
+            | Self::Expired(text)
+            | Self::Unreadable(text)
+            | Self::RenewFailed(text) => f.write_str(text),
+        }
     }
 }
 

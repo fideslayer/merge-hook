@@ -98,7 +98,7 @@ pub struct Tokens(pub Result<String, String>);
 
 impl TokenSource for Tokens {
     fn token(&self) -> Result<String, TokenError> {
-        self.0.clone().map_err(TokenError)
+        self.0.clone().map_err(TokenError::SignedOut)
     }
 }
 
