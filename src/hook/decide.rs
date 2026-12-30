@@ -145,7 +145,7 @@ fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
     let tracked = match store::tracked(config) {
         Ok(map) => map,
         Err(file) => {
-            let cause = format!("{why}. {file:#}");
+            let cause = format!("{file:#}. {why}. {next}");
             return Outcome::Block(error::tracked_file_block(&cause));
         }
     };

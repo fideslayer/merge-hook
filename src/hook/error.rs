@@ -19,8 +19,7 @@ pub enum CheckError {
     GhSpawn(String),
     GhTimedOut(String),
     GhNotSignedIn,
-    /// What `gh` wrote to stderr, or its exit code.
-    /// `gh` wrote this to its error output.
+    /// What `gh` wrote to its error output.
     GhStderr(String),
     /// `gh` exited with this code and no error output.
     GhExit(i32),
@@ -60,8 +59,10 @@ pub enum CheckError {
     /// The token source gave no token. Its error is the cause.
     Token(TokenError),
     SignInRefused(String),
-    /// The status of the systems lookup, and the `error` text of its answer.
+    /// The HTTP status of the systems lookup.
     RegistryStatus(u16),
+    /// The HTTP status of the pr-validations lookup of one System.
+    ValidationStatus(u16),
     RegistryUrl,
     /// The pull request lookup gave something that is not a list.
     NotAList(String),
@@ -109,13 +110,16 @@ impl fmt::Display for CheckError {
             Self::GhNotSignedIn => write!(f, "gh is not signed in. Run `gh auth login`."),
             Self::GhStderr(text) => write!(f, "{text}"),
             Self::GhExit(code) => write!(f, "gh failed with exit code {code}."),
-            Self::GhSilent => write!(f, "gh failed."),
+            Self::GhSilent => write!(
+                f,
+                "gh failed with no exit code and no error output. Run the same gh command to see its error."
+            ),
             Self::GitFailed {
                 command,
                 status,
                 stderr,
-            } => write!(f, "git {command} failed, {status}: {stderr}"),
-            Self::NoDirectory => write!(f, "no directory"),
+            } => write!(f, "git {command} failed, {status}. Git's error: {stderr}"),
+            Self::NoDirectory => write!(f, "no directory to run git in"),
             Self::NoHeadCommit => write!(f, "the pull request has no head commit"),
             Self::NoPrUrl => write!(f, "the pull request has no URL"),
             Self::UnexpectedPrUrl => write!(f, "unexpected pull request URL"),
@@ -148,6 +152,14 @@ impl fmt::Display for CheckError {
             Self::RegistryStatus(status) if *status >= 500 => write!(
                 f,
                 "FidesLayer failed: its systems lookup returned HTTP {status}"
+            ),
+            Self::RegistryStatus(429) => write!(
+                f,
+                "FidesLayer is rate limited: its systems lookup returned HTTP 429"
+            ),
+            Self::ValidationStatus(status) => write!(
+                f,
+                "FidesLayer failed: its validation lookup returned HTTP {status}"
             ),
             Self::RegistryStatus(200) => write!(
                 f,
@@ -202,15 +214,15 @@ impl CheckError {
     /// The last sentence of the block for this failure.
     pub(super) fn next_step(&self) -> &'static str {
         match self {
-            Self::RegistryStatus(status) if *status >= 500 => {
+            Self::RegistryStatus(status) | Self::ValidationStatus(status) if *status >= 500 => {
                 "The fault is on the side of FidesLayer. Retry later."
             }
+            Self::RegistryStatus(429) => "Retry later.",
             _ => FIX_THE_CAUSE,
         }
     }
 }
 
-/// The registry's text in parentheses, or nothing when it gave none.
 impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -228,7 +240,7 @@ impl std::error::Error for CheckError {
 /// The block when tracked.json cannot be read. Never tell the user to delete it.
 pub(super) fn tracked_file_block(cause: &str) -> String {
     format!(
-        "FidesLayer merge hook blocked this merge: {cause}. Ask the user to repair or restore this file, then retry.\n"
+        "FidesLayer merge hook blocked this merge: {cause}. The file must be a JSON object that maps each \"owner/repo\" to its numeric repository id. Ask the user to repair or restore this file, then retry.\n"
     )
 }
 

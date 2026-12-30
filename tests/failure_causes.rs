@@ -196,3 +196,18 @@ fn registry_503_blames_the_registry_and_has_no_fix_the_cause() {
     assert!(out.contains("side of FidesLayer"), "{out}");
     assert!(!out.contains("Fix the cause"), "{out}");
 }
+
+#[test]
+fn validation_503_names_the_validation_lookup() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 503, json!({ "error": "down_for_maintenance" }))],
+    );
+    let home = home(&fake.url);
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("validation lookup"), "{out}");
+    assert!(!out.contains("systems lookup"), "{out}");
+    assert!(!out.contains("down_for_maintenance"), "{out}");
+    assert!(out.contains("side of FidesLayer"), "{out}");
+}
