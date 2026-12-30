@@ -386,6 +386,20 @@ fn system_without_id_is_an_error_not_a_null_url() {
 }
 
 #[test]
+fn a_failed_first_save_blocks_a_repository_that_has_a_system() {
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "failed" }))],
+    );
+    let home = home(&fake.url);
+    // A file in place of the state folder makes each save fail.
+    std::fs::write(&home.config.state_dir, "").unwrap();
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("This repository has a System."), "{out}");
+}
+
+#[test]
 fn system_without_name_shows_a_label_not_its_id() {
     let fake = registry(
         json!({ "systems": [{ "system_id": "s1" }] }),

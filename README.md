@@ -61,6 +61,9 @@ System (`~/.fideslayer/tracked.json`). When the command names no repository,
 the GitHub remotes of its directory count as that repository (an SSH host alias counts, as `ssh -G` resolves it; a remote that is not read is named in the message). Otherwise the merge is allowed with a
 visible warning.
 
+When the registry lists a System and the check then fails, the merge is
+blocked, also when `tracked.json` cannot be saved.
+
 The library never prints a token. Each call has a timeout of 15 seconds.
 
 ## Known gaps

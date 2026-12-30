@@ -23,6 +23,8 @@ pub enum Outcome {
 struct Seen {
     repo: Option<String>,
     repo_id: Option<u64>,
+    /// The registry listed a System for the repository.
+    has_system: bool,
     /// The directory's remotes, when the call names no repository.
     remotes: rest::Remotes,
     /// Why those remotes could not be listed.
@@ -104,7 +106,7 @@ fn verify(
     // The repository is known now, so the directory no longer speaks for it.
     seen.remotes = rest::Remotes::default();
     seen.remote_error = None;
-    let verdict = registry::check(guard.config, guard.tokens, &info)?;
+    let verdict = registry::check(guard.config, guard.tokens, &info, &mut seen.has_system)?;
     if verdict.is_none()
         && let Some(pinned) = pinned_head(&merge.args)
         && !info.sha.starts_with(&pinned)
@@ -132,7 +134,7 @@ fn pinned_head(args: &[String]) -> Option<String> {
     None
 }
 
-/// Block when the repository is tracked. Otherwise allow with a visible warning.
+/// Block when the repository is tracked or has a System. Otherwise allow with a visible warning.
 fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     let tracked = store::tracked(config);
     // GitHub names ignore letter case.
@@ -153,6 +155,8 @@ fn unverified(config: &Config, seen: &Seen, why: &str) -> Outcome {
     };
     let subject = if by_name || by_id {
         Some("This repository is tracked.".to_owned())
+    } else if seen.has_system {
+        Some("This repository has a System.".to_owned())
     } else {
         seen.remotes.slugs.iter().find(|r| is_tracked(r)).map(|remote| {
             format!(
