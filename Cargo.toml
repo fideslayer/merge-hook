@@ -12,6 +12,7 @@ categories = ["development-tools"]
 
 [dependencies]
 anyhow = "1"
+duct = "1"
 gh-pr-merge-hook = "0.3.0"
 polyhook = "0.2.1"
 regex = "1"

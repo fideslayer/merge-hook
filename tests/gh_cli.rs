@@ -107,3 +107,14 @@ fn a_large_answer_does_not_stall_gh() {
     };
     assert_eq!(cli.run(&["api".to_owned()], None).unwrap().len(), 200_000);
 }
+
+#[test]
+fn a_child_that_keeps_the_pipe_open_does_not_outlive_the_time_limit() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    // `gh` exits at once, but its child keeps stdout open past the 15-second limit.
+    let gh = fake_gh(&dir, "sleep 30 &\nexit 0");
+    let started = std::time::Instant::now();
+    assert_eq!(run_error(gh), "gh pr timed out");
+    assert!(started.elapsed() < std::time::Duration::from_secs(25));
+}
