@@ -103,7 +103,7 @@ fn approved_system_allows_and_tracks_repository() {
     let home = home(&fake.url);
     assert_eq!(answer(&home, &gh_for_5(), MERGE, "/work"), "");
     assert_eq!(
-        store::tracked(&home.config).get("acme/api"),
+        store::tracked(&home.config).unwrap().get("acme/api"),
         Some(&json!(42))
     );
     let reqs = fake.requests.lock().unwrap();

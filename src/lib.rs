@@ -13,9 +13,35 @@ pub mod store;
 mod config;
 pub use config::Config;
 
-/// Supplies the FidesLayer access token. `Err` text is shown to the user.
+/// Why the token source has no token. Each variant holds the cause text the hook shows.
+#[derive(Debug)]
+pub enum TokenError {
+    /// No sign-in is stored.
+    SignedOut(String),
+    /// The stored sign-in has expired.
+    Expired(String),
+    /// The stored sign-in exists but cannot be read.
+    Unreadable(String),
+    /// The stored sign-in could not be renewed.
+    RenewFailed(String),
+}
+
+impl std::fmt::Display for TokenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SignedOut(text)
+            | Self::Expired(text)
+            | Self::Unreadable(text)
+            | Self::RenewFailed(text) => f.write_str(text),
+        }
+    }
+}
+
+impl std::error::Error for TokenError {}
+
+/// Supplies the FidesLayer access token. The `Err` names the cause; the hook shows it.
 pub trait TokenSource {
-    fn token(&self) -> Result<String, String>;
+    fn token(&self) -> Result<String, TokenError>;
 }
 
 /// Read one agent hook event from stdin, check its merges, write the decision to stdout.

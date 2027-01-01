@@ -2,6 +2,9 @@
 //! there is one, the next step.
 
 use std::fmt;
+use std::path::PathBuf;
+
+use crate::TokenError;
 
 /// The next step when the pull request cannot be told from the call.
 const NAME_IT: &str = "Merge with the pull request number and -R owner/repo";
@@ -16,8 +19,19 @@ pub enum CheckError {
     GhSpawn(String),
     GhTimedOut(String),
     GhNotSignedIn,
-    /// What `gh` wrote to stderr, or its exit code.
-    GhFailed(String),
+    /// What `gh` wrote to its error output.
+    GhStderr(String),
+    /// `gh` exited with this code and no error output.
+    GhExit(i32),
+    /// `gh` failed with no code and no error output.
+    GhSilent,
+    /// `git` failed; `stderr` is its own words.
+    GitFailed {
+        command: String,
+        status: std::process::ExitStatus,
+        stderr: String,
+    },
+    NoDirectory,
     NoHeadCommit,
     NoPrUrl,
     UnexpectedPrUrl,
@@ -42,9 +56,13 @@ pub enum CheckError {
     RegistryAnswer(ureq::Error),
     /// A file to save has no folder or no name.
     BadSavePath(&'static str),
-    Token(String),
+    /// The token source gave no token. Its error is the cause.
+    Token(TokenError),
     SignInRefused(String),
+    /// The HTTP status of the systems lookup.
     RegistryStatus(u16),
+    /// The HTTP status of the pr-validations lookup of one System.
+    ValidationStatus(u16),
     RegistryUrl,
     /// The pull request lookup gave something that is not a list.
     NotAList(String),
@@ -55,9 +73,9 @@ pub enum CheckError {
     /// `-R` names a host other than github.com.
     OtherHost(String),
     /// The pull request of the current branch cannot be told.
-    NoBranch(String),
+    NoBranch(Box<CheckError>),
     /// The remotes of the directory cannot be listed.
-    Remotes(String),
+    Remotes(Box<CheckError>),
     BadRemoteUrl(url::ParseError),
     NotGithubUrl,
     NotGithubHost(String),
@@ -71,6 +89,10 @@ pub enum CheckError {
     NoSshHostname,
     NoOpenPr(String),
     ManyOpenPrs(String),
+    /// The list of tracked repositories cannot be read.
+    TrackedRead(PathBuf, std::io::Error),
+    /// The list of tracked repositories cannot be parsed.
+    TrackedParse(PathBuf, serde_json::Error),
 }
 
 impl fmt::Display for CheckError {
@@ -86,7 +108,18 @@ impl fmt::Display for CheckError {
             Self::GhSpawn(cause) => write!(f, "cannot run gh: {cause}"),
             Self::GhTimedOut(command) => write!(f, "gh {command} timed out"),
             Self::GhNotSignedIn => write!(f, "gh is not signed in. Run `gh auth login`."),
-            Self::GhFailed(why) => write!(f, "{why}"),
+            Self::GhStderr(text) => write!(f, "{text}"),
+            Self::GhExit(code) => write!(f, "gh failed with exit code {code}."),
+            Self::GhSilent => write!(
+                f,
+                "gh failed with no exit code and no error output. Run the same gh command to see its error."
+            ),
+            Self::GitFailed {
+                command,
+                status,
+                stderr,
+            } => write!(f, "git {command} failed, {status}. Git's error: {stderr}"),
+            Self::NoDirectory => write!(f, "no directory to run git in"),
             Self::NoHeadCommit => write!(f, "the pull request has no head commit"),
             Self::NoPrUrl => write!(f, "the pull request has no URL"),
             Self::UnexpectedPrUrl => write!(f, "unexpected pull request URL"),
@@ -114,9 +147,28 @@ impl fmt::Display for CheckError {
             Self::RegistryUnreachable(_) => write!(f, "cannot reach FidesLayer"),
             Self::RegistryAnswer(_) => write!(f, "cannot read FidesLayer's answer"),
             Self::BadSavePath(what) => write!(f, "{what}"),
-            Self::Token(why) => write!(f, "{why}"),
+            Self::Token(_) => write!(f, "cannot get a FidesLayer token"),
             Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
-            Self::RegistryStatus(status) => write!(f, "systems lookup returned HTTP {status}"),
+            Self::RegistryStatus(status) if *status >= 500 => write!(
+                f,
+                "FidesLayer failed: its systems lookup returned HTTP {status}"
+            ),
+            Self::RegistryStatus(429) => write!(
+                f,
+                "FidesLayer is rate limited: its systems lookup returned HTTP 429"
+            ),
+            Self::ValidationStatus(status) => write!(
+                f,
+                "FidesLayer failed: its validation lookup returned HTTP {status}"
+            ),
+            Self::RegistryStatus(200) => write!(
+                f,
+                "the systems lookup returned HTTP 200 with no list of Systems. Check the registry URL"
+            ),
+            Self::RegistryStatus(status) => write!(
+                f,
+                "the systems lookup returned HTTP {status}. Check your FidesLayer access and the registry URL"
+            ),
             Self::RegistryUrl => write!(f, "registry URL cannot have a path"),
             Self::NotAList(path) => write!(f, "gh api {path} gave no list"),
             Self::GraphqlRefused => {
@@ -146,6 +198,27 @@ impl fmt::Display for CheckError {
             Self::ManyOpenPrs(head) => {
                 write!(f, "{head} has more than one open pull request. {NAME_IT}")
             }
+            Self::TrackedRead(path, _) | Self::TrackedParse(path, _) => write!(
+                f,
+                "cannot read the list of tracked repositories, {}",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// The next step of a block that has no more specific one.
+pub(super) const FIX_THE_CAUSE: &str = "Fix the cause, then retry.";
+
+impl CheckError {
+    /// The last sentence of the block for this failure.
+    pub(super) fn next_step(&self) -> &'static str {
+        match self {
+            Self::RegistryStatus(status) | Self::ValidationStatus(status) if *status >= 500 => {
+                "The fault is on the side of FidesLayer. Retry later."
+            }
+            Self::RegistryStatus(429) => "Retry later.",
+            _ => FIX_THE_CAUSE,
         }
     }
 }
@@ -154,9 +227,73 @@ impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Read(_, cause) => Some(cause.as_ref()),
+            Self::Token(cause) => Some(cause),
+            Self::TrackedRead(_, cause) => Some(cause),
+            Self::TrackedParse(_, cause) => Some(cause),
             Self::BadJson(_, cause) => Some(cause),
             Self::RegistryUnreachable(cause) | Self::RegistryAnswer(cause) => Some(cause),
             _ => None,
         }
     }
+}
+
+/// The block when tracked.json cannot be read. Never tell the user to delete it.
+pub(super) fn tracked_file_block(cause: &str) -> String {
+    format!(
+        "FidesLayer merge hook blocked this merge: {cause}. The file must be a JSON object that maps each \"owner/repo\" to its numeric repository id. Ask the user to repair or restore this file, then retry.\n"
+    )
+}
+
+/// The block for a commit that is not the one FidesLayer checked.
+pub(super) fn head_commit_mismatch(pinned: &str, checked: &str) -> String {
+    format!(
+        "FidesLayer merge hook blocked this merge: --match-head-commit {pinned} is not the checked commit {checked}. Retry with the approved commit.\n"
+    )
+}
+
+/// The block for a commit that a System did not approve.
+pub(super) fn not_approved(repo: &str, number: &str, short: &str, problems: &str) -> String {
+    format!(
+        "FidesLayer merge hook blocked this merge: {repo}#{number} at {short} is not approved.\n{problems}\nAgent: create and submit a FidesLayer run for this exact commit through the FidesLayer MCP server, then retry the merge.\n"
+    )
+}
+
+/// The label of a System that has no name.
+pub(super) const UNNAMED_SYSTEM: &str = "unnamed System";
+
+/// One System's line of the block.
+pub(super) fn problem_line(system: &str, reason: &str) -> String {
+    format!("- {system}: {reason}")
+}
+
+/// The reason of an answer that has no text.
+pub(super) fn http_status(status: u16) -> String {
+    format!("HTTP {status}")
+}
+
+pub(super) fn with_remote_error(why: &str, err: &str) -> String {
+    format!("{why}. The remotes of the directory were not read: {err}")
+}
+
+pub(super) fn with_unread_remotes(why: &str, unread: &str) -> String {
+    format!("{why}. These remotes of the directory were not read: {unread}")
+}
+
+/// The subject of a block for a tracked repository.
+pub(super) const TRACKED: &str = "This repository is tracked.";
+
+pub(super) fn remote_tracked(remote: &str) -> String {
+    format!(
+        "{remote}, a remote of this directory, is tracked. If the merge is for another repository, name it with -R owner/repo."
+    )
+}
+
+/// The block of a merge that a tracked repository blocks.
+pub(super) fn blocked(why: &str, subject: &str, next: &str) -> String {
+    format!("FidesLayer merge hook blocked this merge: {why}.\n{subject} {next}\n")
+}
+
+/// The warning of a merge that cannot be checked. The merge is allowed.
+pub(super) fn could_not_check(why: &str) -> String {
+    format!("FidesLayer merge hook could not check this merge: {why}. Allowing it.")
 }

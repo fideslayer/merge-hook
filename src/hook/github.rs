@@ -75,14 +75,11 @@ impl Gh for Cli {
                 return Err(CheckError::GraphqlRefused.into());
             }
             if !stderr.is_empty() {
-                return Err(CheckError::GhFailed(stderr).into());
+                return Err(CheckError::GhStderr(stderr).into());
             }
             match output.status.code() {
-                Some(code) => {
-                    let why = format!("gh failed with exit code {code}.");
-                    return Err(CheckError::GhFailed(why).into());
-                }
-                None => return Err(CheckError::GhFailed("gh failed.".to_owned()).into()),
+                Some(code) => return Err(CheckError::GhExit(code).into()),
+                None => return Err(CheckError::GhSilent.into()),
             }
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
