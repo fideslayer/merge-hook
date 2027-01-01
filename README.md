@@ -18,14 +18,8 @@ This crate is a library. It has no binary. Users install the hook through
 [fideslayer/cli](https://github.com/fideslayer/cli), which owns the install,
 the sign-in and the binary. Do not add the hook by hand.
 
-The library exposes three items:
-
-- `TokenSource`: a trait with `token()`. It returns the FidesLayer access token,
-  or an `Err` text that says why there is no token. The text is shown to the user.
-- `Config`: `registry_url`, `state_dir` (holds `tracked.json`) and `sign_in_hint`
-  (shown when the registry refuses the sign-in).
-- `run(tokens, config) -> ExitCode`: reads one agent hook event from stdin and
-  writes the decision to stdout.
+The public items are documented where they are defined (`src/lib.rs`,
+`src/config.rs`).
 
 The hook needs `gh` (the GitHub CLI) installed and signed in. It runs `gh` to
 find each pull request. If `gh` is missing, the hook says to install it. If
@@ -59,7 +53,9 @@ If FidesLayer cannot be reached, or the token source has no token, or the direct
 unknown, the merge is blocked only when the repository was seen before with a
 System (`~/.fideslayer/tracked.json`). When the command names no repository,
 the GitHub remotes of its directory count as that repository (an SSH host alias counts, as `ssh -G` resolves it; a remote that is not read is named in the message). Otherwise the merge is allowed with a
-visible warning.
+visible warning. A missing `tracked.json` is empty. A damaged one blocks each
+merge that cannot be checked or that needs the file, until the user repairs or
+restores it. A repository with no System stays allowed.
 
 The library never prints a token. Each call has a timeout of 15 seconds.
 

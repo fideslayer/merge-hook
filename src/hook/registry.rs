@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::Value;
 use url::Url;
 
-use super::error::CheckError;
+use super::error::{self, CheckError};
 use super::github::PrInfo;
 use crate::TokenSource;
 use crate::config::Config;
@@ -24,7 +24,9 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
     }
     let systems = match reply.body.get("systems") {
         Some(Value::Array(list)) if reply.status == 200 => list,
-        _ => return Err(CheckError::RegistryStatus(reply.status).into()),
+        _ => {
+            return Err(CheckError::RegistryStatus(reply.status).into());
+        }
     };
     if systems.is_empty() {
         return Ok(None);
@@ -51,11 +53,11 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
         return Ok(None);
     }
     let short: String = info.sha.chars().take(12).collect();
-    Ok(Some(format!(
-        "FidesLayer merge hook blocked this merge: {}#{} at {short} is not approved.\n{}\nAgent: create and submit a FidesLayer run for this exact commit through the FidesLayer MCP server, then retry the merge.\n",
-        info.repo,
-        info.number,
-        problems.join("\n")
+    Ok(Some(error::not_approved(
+        &info.repo,
+        &info.number,
+        &short,
+        &problems.join("\n"),
     )))
 }
 
@@ -79,6 +81,9 @@ fn validation(
     if answer.status == 401 {
         return Err(CheckError::SignInRefused(config.sign_in_hint.to_string()).into());
     }
+    if answer.status >= 500 {
+        return Err(CheckError::ValidationStatus(answer.status).into());
+    }
     if answer.status == 200 && answer.body.get("status").and_then(Value::as_str) == Some("approved")
     {
         return Ok(None);
@@ -87,14 +92,21 @@ fn validation(
         .body
         .get("error")
         .or_else(|| answer.body.get("status"))
-        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
-        .unwrap_or_else(|| format!("HTTP {}", answer.status));
+        .map(text)
+        .unwrap_or_else(|| error::http_status(answer.status));
     let name = system
         .get("name")
         .and_then(Value::as_str)
         .filter(|n| !n.is_empty())
-        .unwrap_or("unnamed System");
-    Ok(Some(format!("- {name}: {reason}")))
+        .unwrap_or(error::UNNAMED_SYSTEM);
+    Ok(Some(error::problem_line(name, &reason)))
+}
+
+/// A JSON string as it is; any other value as JSON.
+fn text(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
 }
 
 /// `base/api/v1/<segments>`, with each segment percent-encoded.

@@ -49,7 +49,7 @@ pub fn view(
 /// The pull request `gh pr view` shows with no argument: the one the branch
 /// tracks, which can differ from the local name and can be in a fork.
 fn by_current_branch(gh: &dyn Gh, repo: &str, dir: Option<&Path>) -> Result<Value> {
-    let dir_path = dir.ok_or_else(|| CheckError::NoBranch("no directory".to_owned()))?;
+    let dir_path = dir.ok_or_else(|| CheckError::NoBranch(Box::new(CheckError::NoDirectory)))?;
     let branch = git(dir_path, &["symbolic-ref", "--short", "HEAD"])?;
     let config = |key: String| git_config(dir_path, &key);
     let merge = config(format!("branch.{branch}.merge"))?;
@@ -152,8 +152,12 @@ fn git_config(dir: &Path, key: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    let cause = format!("git config failed, {}: {stderr}", output.status);
-    Err(CheckError::NoBranch(cause).into())
+    let failed = CheckError::GitFailed {
+        command: "config".to_owned(),
+        status: output.status,
+        stderr,
+    };
+    Err(CheckError::NoBranch(Box::new(failed)).into())
 }
 
 /// One line of `git` output, with git's own words when it fails.
@@ -161,8 +165,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let output = run_git(dir, args)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let cause = format!("git {} failed, {}: {stderr}", args[0], output.status);
-        return Err(CheckError::NoBranch(cause).into());
+        let failed = CheckError::GitFailed {
+            command: args[0].to_owned(),
+            status: output.status,
+            stderr,
+        };
+        return Err(CheckError::NoBranch(Box::new(failed)).into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
@@ -190,8 +198,12 @@ pub(super) fn remote_slugs(dir: &Path) -> Result<Remotes> {
     let output = run_git(dir, &["remote", "-v"])?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let cause = format!("git remote failed, {}: {stderr}", output.status);
-        return Err(CheckError::Remotes(cause).into());
+        let failed = CheckError::GitFailed {
+            command: "remote".to_owned(),
+            status: output.status,
+            stderr,
+        };
+        return Err(CheckError::Remotes(Box::new(failed)).into());
     }
     let mut remotes = Remotes::default();
     for line in String::from_utf8_lossy(&output.stdout).lines() {

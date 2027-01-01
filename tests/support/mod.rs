@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use merge_hook::hook::github::Gh;
-use merge_hook::{Config, TokenSource};
+use merge_hook::{Config, TokenError, TokenSource};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
@@ -97,8 +97,8 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<Req> {
 pub struct Tokens(pub Result<String, String>);
 
 impl TokenSource for Tokens {
-    fn token(&self) -> Result<String, String> {
-        self.0.clone()
+    fn token(&self) -> Result<String, TokenError> {
+        self.0.clone().map_err(TokenError::SignedOut)
     }
 }
 
