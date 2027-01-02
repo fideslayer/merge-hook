@@ -139,7 +139,15 @@ fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
     if let Some(CheckError::TrackedRead(..) | CheckError::TrackedParse(..)) =
         err.downcast_ref::<CheckError>()
     {
-        return Outcome::Block(error::tracked_file_block(&format!("{err:#}"), system));
+        let parse = matches!(
+            err.downcast_ref::<CheckError>(),
+            Some(CheckError::TrackedParse(..))
+        );
+        return Outcome::Block(error::tracked_file_block(
+            &format!("{err:#}"),
+            system,
+            parse,
+        ));
     }
     let next = err
         .downcast_ref::<CheckError>()
@@ -148,8 +156,12 @@ fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
     let tracked = match store::tracked(config) {
         Ok(map) => map,
         Err(file) => {
-            let cause = format!("{file:#}. {why}. {next}");
-            return Outcome::Block(error::tracked_file_block(&cause, system));
+            let parse = matches!(
+                file.downcast_ref::<CheckError>(),
+                Some(CheckError::TrackedParse(..))
+            );
+            let cause = format!("{file:#}. {why}");
+            return Outcome::Block(error::tracked_file_block(&cause, system, parse));
         }
     };
     // GitHub names ignore letter case.

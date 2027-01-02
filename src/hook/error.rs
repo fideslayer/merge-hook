@@ -54,8 +54,6 @@ pub enum CheckError {
     BadJson(String, serde_json::Error),
     RegistryUnreachable(ureq::Error),
     RegistryAnswer(ureq::Error),
-    /// A file to save has no folder or no name.
-    BadSavePath(&'static str),
     /// The token source gave no token. Its error is the cause.
     Token(TokenError),
     SignInRefused(String),
@@ -94,7 +92,62 @@ pub enum CheckError {
     /// The list of tracked repositories cannot be parsed.
     TrackedParse(PathBuf, serde_json::Error),
     /// The list of tracked repositories cannot be saved.
-    TrackedSave(PathBuf, std::io::Error),
+    TrackedSave(PathBuf, SaveCause),
+}
+
+/// Why a file could not be saved. `Display` is the raw detail, for the cause chain.
+#[derive(Debug)]
+pub enum SaveCause {
+    /// The path has no folder or no name.
+    BadPath(&'static str),
+    Io(std::io::Error),
+    Clock(std::time::SystemTimeError),
+    Json(serde_json::Error),
+}
+
+impl SaveCause {
+    /// The cause in plain words, for the main message.
+    fn plain(&self) -> &'static str {
+        match self {
+            Self::Io(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                "no write access"
+            }
+            Self::Io(_) => "the folder cannot be written",
+            Self::BadPath(_) => "the path is not a file path",
+            Self::Clock(_) | Self::Json(_) => "the content cannot be prepared",
+        }
+    }
+}
+
+impl fmt::Display for SaveCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadPath(what) => write!(f, "{what}"),
+            Self::Io(err) => write!(f, "{err}"),
+            Self::Clock(err) => write!(f, "{err}"),
+            Self::Json(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveCause {}
+
+impl From<std::io::Error> for SaveCause {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl From<std::time::SystemTimeError> for SaveCause {
+    fn from(err: std::time::SystemTimeError) -> Self {
+        Self::Clock(err)
+    }
+}
+
+impl From<serde_json::Error> for SaveCause {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Json(err)
+    }
 }
 
 impl fmt::Display for CheckError {
@@ -148,7 +201,6 @@ impl fmt::Display for CheckError {
             Self::BadJson(command, _) => write!(f, "{command} gave bad JSON"),
             Self::RegistryUnreachable(_) => write!(f, "cannot reach FidesLayer"),
             Self::RegistryAnswer(_) => write!(f, "cannot read FidesLayer's answer"),
-            Self::BadSavePath(what) => write!(f, "{what}"),
             Self::Token(_) => write!(f, "cannot get a FidesLayer token"),
             Self::SignInRefused(hint) => write!(f, "{REFUSED_SIGN_IN}, {hint}"),
             Self::RegistryStatus(status) if *status >= 500 => write!(
@@ -205,10 +257,11 @@ impl fmt::Display for CheckError {
                 "cannot read the list of tracked repositories, {}",
                 path.display()
             ),
-            Self::TrackedSave(path, _) => write!(
+            Self::TrackedSave(path, cause) => write!(
                 f,
-                "cannot save the list of tracked repositories, {}",
-                path.display()
+                "cannot save the list of tracked repositories, {}: {}",
+                path.display(),
+                cause.plain()
             ),
         }
     }
@@ -225,6 +278,7 @@ impl CheckError {
                 "The fault is on the side of FidesLayer. Retry later."
             }
             Self::RegistryStatus(429) => "Retry later.",
+            Self::TrackedSave(..) => "Make the folder of this file writable, then retry.",
             _ => FIX_THE_CAUSE,
         }
     }
@@ -247,11 +301,14 @@ impl std::error::Error for CheckError {
 
 /// The block when tracked.json cannot be read. Never tell the user to delete it.
 /// `subject`, when given, says why the repository needs the check.
-pub(super) fn tracked_file_block(cause: &str, subject: Option<&str>) -> String {
+pub(super) fn tracked_file_block(cause: &str, subject: Option<&str>, parse_error: bool) -> String {
     let subject = subject.map(|s| format!(" {s}")).unwrap_or_default();
-    format!(
-        "FidesLayer merge hook blocked this merge: {cause}.{subject} The file must be a JSON object that maps each \"owner/repo\" to its numeric repository id. Ask the user to repair or restore this file, then retry.\n"
-    )
+    let step = if parse_error {
+        "The file must be a JSON object that maps each \"owner/repo\" to its numeric repository id. Ask the user to repair or restore this file, then retry."
+    } else {
+        "Ask the user to make this file and its folder readable, then retry."
+    };
+    format!("FidesLayer merge hook blocked this merge: {cause}.{subject} {step}\n")
 }
 
 /// The block for a commit that is not the one FidesLayer checked.
