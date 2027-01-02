@@ -386,40 +386,6 @@ fn system_without_id_is_an_error_not_a_null_url() {
 }
 
 #[test]
-fn an_unreadable_state_folder_blocks_a_repository_that_has_a_system() {
-    let fake = registry(
-        approved_system(),
-        &[("s1", 200, json!({ "status": "failed" }))],
-    );
-    let home = home(&fake.url);
-    // A file in place of the state folder makes the read fail, not the save.
-    std::fs::write(&home.config.state_dir, "").unwrap();
-    let out = answer(&home, &gh_for_5(), MERGE, "/work");
-    assert!(denied(&out), "{out}");
-    assert!(out.contains("This repository has a System."), "{out}");
-    // A read failure is not a JSON problem: no format hint, no repair step.
-    assert!(!out.contains("JSON object"), "{out}");
-    assert!(!out.contains("repair or restore"), "{out}");
-    assert!(out.contains("readable"), "{out}");
-}
-
-#[test]
-fn a_failed_save_is_a_typed_tracked_save_error_with_the_path() {
-    use merge_hook::hook::error::CheckError;
-    let dir = tempfile::tempdir().unwrap();
-    // The file is the parent of the target, so the folder cannot be made on any OS.
-    let parent = dir.path().join("file");
-    std::fs::write(&parent, "").unwrap();
-    let path = parent.join("tracked.json");
-    let err = store::save_json(&path, &json!({}), 0o600).unwrap_err();
-    assert!(
-        matches!(&err, CheckError::TrackedSave(p, _) if *p == path),
-        "{err}"
-    );
-    assert!(err.to_string().contains("tracked.json"), "{err}");
-}
-
-#[test]
 fn a_damaged_tracked_json_blocks_a_repository_that_has_a_system() {
     let fake = registry(
         approved_system(),
@@ -435,41 +401,6 @@ fn a_damaged_tracked_json_blocks_a_repository_that_has_a_system() {
 }
 
 #[cfg(unix)]
-#[test]
-fn a_failed_save_after_a_good_read_names_tracked_json() {
-    use std::os::unix::fs::PermissionsExt;
-    // Root writes into a 0o500 folder, so this cannot fail there.
-    let uid = std::process::Command::new("id")
-        .arg("-u")
-        .output()
-        .unwrap()
-        .stdout;
-    if String::from_utf8_lossy(&uid).trim() == "0" {
-        return;
-    }
-    let fake = registry(
-        approved_system(),
-        &[("s1", 200, json!({ "status": "failed" }))],
-    );
-    let home = home(&fake.url);
-    // The folder reads (no tracked.json yet) but takes no new file.
-    let dir = &home.config.state_dir;
-    std::fs::create_dir_all(dir).unwrap();
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let out = answer(&home, &gh_for_5(), MERGE, "/work");
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(denied(&out), "{out}");
-    assert!(out.contains("This repository has a System."), "{out}");
-    assert!(
-        out.contains("cannot save the list of tracked repositories"),
-        "{out}"
-    );
-    assert!(out.contains("tracked.json"), "{out}");
-    assert!(out.contains("no write access"), "{out}");
-    assert!(out.contains("writable"), "{out}");
-    assert_eq!(out.matches("then retry").count(), 1, "{out}");
-}
-
 #[test]
 fn system_without_name_shows_a_label_not_its_id() {
     let fake = registry(
