@@ -246,6 +246,7 @@ fn a_failed_save_is_a_typed_tracked_save_error_with_the_path() {
     assert!(err.to_string().contains("tracked.json"), "{err}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_failed_save_after_a_good_read_names_tracked_json() {
     use std::os::unix::fs::PermissionsExt;
