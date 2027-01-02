@@ -84,5 +84,11 @@ fn tracked_path(config: &Config) -> std::path::PathBuf {
 pub fn remember_tracked(config: &Config, repo: &str, repo_id: u64) -> Result<()> {
     let mut map = tracked(config)?;
     map.insert(repo.to_owned(), Value::from(repo_id));
-    save_json(&tracked_path(config), &Value::Object(map), 0o600)
+    let path = tracked_path(config);
+    save_json(&path, &Value::Object(map), 0o600).map_err(|err| {
+        match err.downcast::<std::io::Error>() {
+            Ok(cause) => CheckError::TrackedSave(path, cause).into(),
+            Err(err) => err,
+        }
+    })
 }

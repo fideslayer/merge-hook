@@ -93,6 +93,8 @@ pub enum CheckError {
     TrackedRead(PathBuf, std::io::Error),
     /// The list of tracked repositories cannot be parsed.
     TrackedParse(PathBuf, serde_json::Error),
+    /// The list of tracked repositories cannot be saved.
+    TrackedSave(PathBuf, std::io::Error),
 }
 
 impl fmt::Display for CheckError {
@@ -203,6 +205,11 @@ impl fmt::Display for CheckError {
                 "cannot read the list of tracked repositories, {}",
                 path.display()
             ),
+            Self::TrackedSave(path, _) => write!(
+                f,
+                "cannot save the list of tracked repositories, {}",
+                path.display()
+            ),
         }
     }
 }
@@ -230,6 +237,7 @@ impl std::error::Error for CheckError {
             Self::Token(cause) => Some(cause),
             Self::TrackedRead(_, cause) => Some(cause),
             Self::TrackedParse(_, cause) => Some(cause),
+            Self::TrackedSave(_, cause) => Some(cause),
             Self::BadJson(_, cause) => Some(cause),
             Self::RegistryUnreachable(cause) | Self::RegistryAnswer(cause) => Some(cause),
             _ => None,
@@ -238,9 +246,11 @@ impl std::error::Error for CheckError {
 }
 
 /// The block when tracked.json cannot be read. Never tell the user to delete it.
-pub(super) fn tracked_file_block(cause: &str) -> String {
+/// `subject`, when given, says why the repository needs the check.
+pub(super) fn tracked_file_block(cause: &str, subject: Option<&str>) -> String {
+    let subject = subject.map(|s| format!(" {s}")).unwrap_or_default();
     format!(
-        "FidesLayer merge hook blocked this merge: {cause}. The file must be a JSON object that maps each \"owner/repo\" to its numeric repository id. Ask the user to repair or restore this file, then retry.\n"
+        "FidesLayer merge hook blocked this merge: {cause}.{subject} The file must be a JSON object that maps each \"owner/repo\" to its numeric repository id. Ask the user to repair or restore this file, then retry.\n"
     )
 }
 
@@ -281,6 +291,9 @@ pub(super) fn with_unread_remotes(why: &str, unread: &str) -> String {
 
 /// The subject of a block for a tracked repository.
 pub(super) const TRACKED: &str = "This repository is tracked.";
+
+/// The subject of a block for a repository the registry lists a System for.
+pub(super) const HAS_SYSTEM: &str = "This repository has a System.";
 
 pub(super) fn remote_tracked(remote: &str) -> String {
     format!(

@@ -397,6 +397,31 @@ fn a_failed_first_save_blocks_a_repository_that_has_a_system() {
     let out = answer(&home, &gh_for_5(), MERGE, "/work");
     assert!(denied(&out), "{out}");
     assert!(out.contains("This repository has a System."), "{out}");
+    assert!(out.contains("repair or restore"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_save_after_a_good_read_names_tracked_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = registry(
+        approved_system(),
+        &[("s1", 200, json!({ "status": "failed" }))],
+    );
+    let home = home(&fake.url);
+    // The folder reads (no tracked.json yet) but takes no new file.
+    let dir = &home.config.state_dir;
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let out = answer(&home, &gh_for_5(), MERGE, "/work");
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(denied(&out), "{out}");
+    assert!(out.contains("This repository has a System."), "{out}");
+    assert!(
+        out.contains("cannot save the list of tracked repositories"),
+        "{out}"
+    );
+    assert!(out.contains("tracked.json"), "{out}");
 }
 
 #[test]

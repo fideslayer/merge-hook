@@ -134,21 +134,12 @@ fn pinned_head(args: &[String]) -> Option<String> {
 
 /// Block when the repository is tracked or has a System. Otherwise allow with a visible warning.
 fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
+    let system = seen.has_system.then_some(error::HAS_SYSTEM);
     // Block before any second read: that read could succeed and allow the merge.
     if let Some(CheckError::TrackedRead(..) | CheckError::TrackedParse(..)) =
         err.downcast_ref::<CheckError>()
     {
-        let cause = format!("{err:#}");
-        if seen.has_system {
-            // The registry listed a System, so the merge is blocked even when
-            // the tracked file cannot be read.
-            return Outcome::Block(error::blocked(
-                &cause,
-                "This repository has a System.",
-                FIX_THE_CAUSE,
-            ));
-        }
-        return Outcome::Block(error::tracked_file_block(&cause));
+        return Outcome::Block(error::tracked_file_block(&format!("{err:#}"), system));
     }
     let next = err
         .downcast_ref::<CheckError>()
@@ -158,7 +149,7 @@ fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
         Ok(map) => map,
         Err(file) => {
             let cause = format!("{file:#}. {why}. {next}");
-            return Outcome::Block(error::tracked_file_block(&cause));
+            return Outcome::Block(error::tracked_file_block(&cause, system));
         }
     };
     // GitHub names ignore letter case.
@@ -178,8 +169,8 @@ fn unverified(config: &Config, seen: &Seen, err: &anyhow::Error) -> Outcome {
     };
     let subject = if by_name || by_id {
         Some(error::TRACKED.to_owned())
-    } else if seen.has_system {
-        Some("This repository has a System.".to_owned())
+    } else if let Some(system) = system {
+        Some(system.to_owned())
     } else {
         seen.remotes
             .slugs
