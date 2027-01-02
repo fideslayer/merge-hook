@@ -57,6 +57,9 @@ visible warning. A missing `tracked.json` is empty. A damaged one blocks each
 merge that cannot be checked or that needs the file, until the user repairs or
 restores it. A repository with no System stays allowed.
 
+When the registry lists a System and the check then fails, the merge is
+blocked, also when `tracked.json` cannot be saved.
+
 The library never prints a token. Each call has a timeout of 15 seconds.
 
 ## Known gaps

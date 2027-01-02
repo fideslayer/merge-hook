@@ -12,14 +12,18 @@ use anyhow::Result;
 use serde_json::{Map, Value};
 
 use crate::config::Config;
-use crate::hook::error::CheckError;
+use crate::hook::error::{CheckError, SaveCause};
 
 /// Write `value` to `path` atomically with `mode`. Creates the folder as `0700`.
 /// Windows has no mode bits, so there `mode` is ignored.
-pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
+pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<(), CheckError> {
+    write_json(path, value, mode).map_err(|cause| CheckError::TrackedSave(path.to_owned(), cause))
+}
+
+fn write_json(path: &Path, value: &Value, mode: u32) -> Result<(), SaveCause> {
     let dir = path
         .parent()
-        .ok_or(CheckError::BadSavePath("path has no folder"))?;
+        .ok_or(SaveCause::BadPath("path has no folder"))?;
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -27,7 +31,7 @@ pub fn save_json(path: &Path, value: &Value, mode: u32) -> Result<()> {
     builder.create(dir)?;
     let name = path
         .file_name()
-        .ok_or(CheckError::BadSavePath("path has no file name"))?;
+        .ok_or(SaveCause::BadPath("path has no file name"))?;
     // Unique per process and call, so two writers never share a temp file.
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -84,5 +88,9 @@ fn tracked_path(config: &Config) -> std::path::PathBuf {
 pub fn remember_tracked(config: &Config, repo: &str, repo_id: u64) -> Result<()> {
     let mut map = tracked(config)?;
     map.insert(repo.to_owned(), Value::from(repo_id));
-    save_json(&tracked_path(config), &Value::Object(map), 0o600)
+    Ok(save_json(
+        &tracked_path(config),
+        &Value::Object(map),
+        0o600,
+    )?)
 }

@@ -12,7 +12,14 @@ use crate::http;
 use crate::store;
 
 /// `Ok(None)` allows the merge. `Ok(Some(message))` blocks it.
-pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result<Option<String>> {
+/// `has_system` becomes true once the registry lists a System, so a later
+/// failure still knows it, also when `tracked.json` cannot be saved.
+pub fn check(
+    config: &Config,
+    tokens: &dyn TokenSource,
+    info: &PrInfo,
+    has_system: &mut bool,
+) -> Result<Option<String>> {
     let bearer = tokens.token().map_err(CheckError::Token)?;
     let systems_url = endpoint(
         &config.registry_url,
@@ -31,6 +38,7 @@ pub fn check(config: &Config, tokens: &dyn TokenSource, info: &PrInfo) -> Result
     if systems.is_empty() {
         return Ok(None);
     }
+    *has_system = true;
     store::remember_tracked(config, &info.repo, info.repo_id)?;
 
     // One call for each System, all at once: the merge waits for the slowest,
